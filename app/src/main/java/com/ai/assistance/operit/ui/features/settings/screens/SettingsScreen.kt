@@ -1,452 +1,645 @@
 package com.ai.assistance.operit.ui.features.settings.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.layout.*
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.ai.assistance.operit.R
-import com.ai.assistance.operit.core.tools.defaultTool.standard.CookiePrivacyManager
+import com.ai.assistance.operit.data.model.ApiProviderType
 import com.ai.assistance.operit.data.model.FunctionType
-import com.ai.assistance.operit.data.preferences.GitHubAuthPreferences
-import com.ai.assistance.operit.data.repository.ChatHistoryManager
-import com.ai.assistance.operit.ui.features.github.GitHubLoginDialog
+import com.ai.assistance.operit.data.preferences.FunctionalConfigManager
+import com.ai.assistance.operit.data.preferences.ModelConfigManager
+import com.ai.assistance.operit.data.preferences.SpeechServicesPreferences
+import com.ai.assistance.operit.data.repository.UIHierarchyManager
+import com.ai.assistance.operit.data.repository.WorkflowRepository
+import com.ai.assistance.operit.data.db.AppDatabase
+import com.ai.assistance.operit.core.tools.agent.AvaAutopilotStateHolder
+import com.ai.assistance.operit.core.tools.agent.AvaMacroRecorder
+import com.ai.assistance.operit.core.tools.agent.AvaMacroRunner
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.PlayArrow
 import com.ai.assistance.operit.ui.theme.LocalThemePreferenceSnapshot
-import com.ai.assistance.operit.util.AppLogger
 import kotlinx.coroutines.launch
-import androidx.compose.ui.graphics.Color
 
-// 保存滑动状态变量，使其跨重组保持
 private val SettingsScreenScrollPosition = mutableStateOf(0)
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
-        navigateToUserPreferences: () -> Unit,
-        navigateToGitHubAccount: () -> Unit,
-        navigateToToolPermissions: () -> Unit,
-        navigateToModelConfig: () -> Unit,
-        navigateToThemeSettings: () -> Unit,
-        navigateToGlobalDisplaySettings: () -> Unit,
-        navigateToModelPrompts: () -> Unit,
-        navigateToFunctionalConfig: () -> Unit,
-        navigateToChatHistorySettings: () -> Unit,
-        navigateToChatBackupSettings: () -> Unit,
-        navigateToLanguageSettings: () -> Unit,
-        navigateToSpeechServicesSettings: () -> Unit,
-        navigateToExternalHttpChatSettings: () -> Unit,
-        navigateToPersonaCardGeneration: () -> Unit,
-        navigateToWaifuModeSettings: () -> Unit,
-        navigateToTokenUsageStatistics: () -> Unit,
-        navigateToPerformanceMonitor: () -> Unit,
-        navigateToContextSummarySettings: () -> Unit,
-        navigateToLayoutAdjustmentSettings: () -> Unit
+    navigateToUserPreferences: () -> Unit,
+    navigateToGitHubAccount: () -> Unit,
+    navigateToToolPermissions: () -> Unit,
+    navigateToModelConfig: () -> Unit,
+    navigateToThemeSettings: () -> Unit,
+    navigateToGlobalDisplaySettings: () -> Unit,
+    navigateToModelPrompts: () -> Unit,
+    navigateToFunctionalConfig: () -> Unit,
+    navigateToChatHistorySettings: () -> Unit,
+    navigateToChatBackupSettings: () -> Unit,
+    navigateToLanguageSettings: () -> Unit,
+    navigateToSpeechServicesSettings: () -> Unit,
+    navigateToExternalHttpChatSettings: () -> Unit,
+    navigateToPersonaCardGeneration: () -> Unit,
+    navigateToWaifuModeSettings: () -> Unit,
+    navigateToTokenUsageStatistics: () -> Unit,
+    navigateToPerformanceMonitor: () -> Unit,
+    navigateToContextSummarySettings: () -> Unit,
+    navigateToLayoutAdjustmentSettings: () -> Unit,
+    navigateToWorkflow: () -> Unit = {},
+    navigateToEngineeringSettings: () -> Unit = {}
 ) {
-        val context = LocalContext.current
-        val githubAuth = remember { GitHubAuthPreferences.getInstance(context) }
-        val scope = rememberCoroutineScope()
-        var showGitHubLogin by remember { mutableStateOf(false) }
-        var showClearCookieConfirm by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState(SettingsScreenScrollPosition.value)
 
-        val isGitHubLoggedIn = githubAuth.isLoggedInFlow.collectAsState(initial = false).value
-        val gitHubUser = githubAuth.userInfoFlow.collectAsState(initial = null).value
-        // 创建和记住滚动状态，设置为上次保存的位置
-        val scrollState = rememberScrollState(SettingsScreenScrollPosition.value)
+    LaunchedEffect(scrollState) {
+        snapshotFlow { scrollState.value }.collect { position ->
+            SettingsScreenScrollPosition.value = position
+        }
+    }
 
-        // 当滚动状态改变时更新保存的位置
-        LaunchedEffect(scrollState) {
-                snapshotFlow { scrollState.value }.collect { position ->
-                        SettingsScreenScrollPosition.value = position
+    val hasBackgroundImage = LocalThemePreferenceSnapshot.current.useBackgroundImage
+    val cardContainerColor = Color(0xCC11192B)
+
+    // Managers for the 4 core cards
+    val functionalConfigManager = remember { FunctionalConfigManager(context) }
+    val modelConfigManager = remember { ModelConfigManager(context) }
+    val speechPrefs = remember { SpeechServicesPreferences(context) }
+    val workflowRepo = remember { WorkflowRepository(context) }
+
+    var activeConfigId by remember { mutableStateOf(FunctionalConfigManager.DEFAULT_CONFIG_ID) }
+    var proxyUrl by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var modelName by remember { mutableStateOf("") }
+    var providerType by remember { mutableStateOf(ApiProviderType.OPENAI_GENERIC) }
+    var showApiKey by remember { mutableStateOf(false) }
+    var brainExpanded by remember { mutableStateOf(false) }
+
+    var workflowCount by remember { mutableIntStateOf(0) }
+    val macroDao = remember { AppDatabase.getInstance(context).avaMacroDao() }
+    val recordedMacros by macroDao.getAllMacros().collectAsState(initial = emptyList())
+    val autopilotState by AvaAutopilotStateHolder.state.collectAsState()
+
+    val ttsType by speechPrefs.ttsServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_TTS_SERVICE_TYPE)
+    val sttType by speechPrefs.sttServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_STT_SERVICE_TYPE)
+
+    // Live permissions state
+    var accessibilityEnabled by remember { mutableStateOf(UIHierarchyManager.isAccessibilityServiceEnabled(context)) }
+    var overlayEnabled by remember {
+        mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context))
+    }
+    var micEnabled by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val micLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            micEnabled = granted
+        }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessibilityEnabled = UIHierarchyManager.isAccessibilityServiceEnabled(context)
+                overlayEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+                micEnabled =
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        val cfgId = functionalConfigManager.getConfigIdForFunction(FunctionType.CHAT)
+        activeConfigId = cfgId
+        modelConfigManager.getModelConfig(cfgId)?.let { cfg ->
+            proxyUrl = cfg.apiEndpoint
+            apiKey = cfg.apiKey
+            modelName = cfg.modelName
+            providerType = cfg.apiProviderType
+        }
+        workflowCount = workflowRepo.getAllWorkflows().getOrNull()?.size ?: 0
+    }
+
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Color(0xFF070C18), Color(0xFF0C1426), Color(0xFF070C18))))
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Header
+        Column(modifier = Modifier.padding(horizontal = 4.dp)) {
+            Text(
+                text = "AVA",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = stringResource(R.string.ava_settings_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        // 1. Мозг (API)
+        AvaCoreCard(
+            icon = Icons.Default.Psychology,
+            title = stringResource(R.string.ava_card_brain_title),
+            subtitle =
+                if (modelName.isNotBlank()) {
+                    "$modelName • ${providerType.name}"
+                } else {
+                    stringResource(R.string.ava_card_brain_desc)
+                },
+            containerColor = cardContainerColor,
+            trailing = {
+                IconButton(onClick = { brainExpanded = !brainExpanded }) {
+                    Icon(
+                        imageVector = if (brainExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null
+                    )
                 }
-        }
-
-        val hasBackgroundImage = LocalThemePreferenceSnapshot.current.useBackgroundImage
-        
-        val cardContainerColor = if (hasBackgroundImage) {
-                MaterialTheme.colorScheme.surface
-        } else {
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
-        }
-
-        Column(
-                modifier = Modifier.fillMaxSize()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .verticalScroll(scrollState)
+            },
+            onHeaderClick = { brainExpanded = !brainExpanded }
         ) {
-                // ======= 账号 =======
-                SettingsSection(
-                        title = stringResource(id = R.string.settings_section_account),
-                        icon = Icons.Default.AccountCircle,
-                        containerColor = cardContainerColor
+            AnimatedVisibility(visible = brainExpanded) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                        CompactSettingsItem(
-                                title = stringResource(R.string.github_account),
-                                subtitle = if (isGitHubLoggedIn && gitHubUser != null) {
-                                        "@${gitHubUser!!.login}"
-                                } else {
-                                        stringResource(R.string.github_account_not_logged_in)
-                                },
-                                icon = Icons.Default.Person,
-                                onClick = navigateToGitHubAccount
-                        )
+                    OutlinedTextField(
+                        value = proxyUrl,
+                        onValueChange = { proxyUrl = it },
+                        label = { Text(stringResource(R.string.ava_brain_proxy_url)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
-                        if (isGitHubLoggedIn) {
-                                CompactSettingsItem(
-                                        title = stringResource(R.string.logout),
-                                        subtitle = stringResource(R.string.github_account_logout_desc),
-                                        icon = Icons.Default.Logout,
-                                        onClick = {
-                                                scope.launch { githubAuth.logout() }
-                                        }
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text(stringResource(R.string.ava_brain_api_key)) },
+                        singleLine = true,
+                        visualTransformation =
+                            if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                                Icon(
+                                    imageVector = if (showApiKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = null
                                 )
-                        } else {
-                                CompactSettingsItem(
-                                        title = stringResource(R.string.login_github),
-                                        subtitle = stringResource(R.string.github_account_login_desc),
-                                        icon = Icons.Default.Login,
-                                        onClick = { showGitHubLogin = true }
-                                )
-                        }
-                }
-
-                if (showGitHubLogin) {
-                        GitHubLoginDialog(
-                                onDismissRequest = { showGitHubLogin = false }
-                        )
-                }
-
-                // ======= 个性化配置 =======
-                SettingsSection(
-                        title = stringResource(id = R.string.settings_section_personalization),
-                        icon = Icons.Default.Person,
-                        containerColor = cardContainerColor
-                ) {
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_user_preferences),
-                                subtitle = stringResource(id = R.string.settings_user_preferences_subtitle),
-                                icon = Icons.Default.Face,
-                                onClick = navigateToUserPreferences
-                        )
-
-                        CompactSettingsItem(
-                                title = stringResource(R.string.language_settings),
-                                subtitle = stringResource(id = R.string.settings_language_subtitle),
-                                icon = Icons.Default.Language,
-                                onClick = navigateToLanguageSettings
-                        )
-                        
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_theme_appearance),
-                                subtitle = stringResource(id = R.string.settings_theme_subtitle),
-                                icon = Icons.Default.Palette,
-                                onClick = navigateToThemeSettings
-                        )
-                        
-                        CompactSettingsItem(
-                                title = stringResource(R.string.settings_global_display),
-                                subtitle = stringResource(R.string.settings_global_display_subtitle),
-                                icon = Icons.Default.Visibility,
-                                onClick = navigateToGlobalDisplaySettings
-                        )
-                        
-                        CompactSettingsItem(
-                                title = stringResource(R.string.layout_adjustment),
-                                subtitle = stringResource(R.string.layout_adjustment_subtitle),
-                                icon = Icons.Default.AspectRatio,
-                                onClick = navigateToLayoutAdjustmentSettings
-                        )
-                }
-
-                // ======= AI模型配置 =======
-                SettingsSection(
-                        title = stringResource(id = R.string.settings_section_ai_model),
-                        icon = Icons.Default.Settings,
-                        containerColor = cardContainerColor
-                ) {
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_model_parameters),
-                                subtitle = stringResource(id = R.string.settings_model_params_subtitle),
-                                icon = Icons.Default.Api,
-                                onClick = navigateToModelConfig
-                        )
-                        
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_functional_model),
-                                subtitle = stringResource(id = R.string.settings_functional_model_subtitle),
-                                icon = Icons.Default.Tune,
-                                onClick = navigateToFunctionalConfig
-                        )
-                        
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_speech_services),
-                                subtitle = stringResource(id = R.string.settings_speech_services_subtitle),
-                                icon = Icons.Default.RecordVoiceOver,
-                                onClick = navigateToSpeechServicesSettings
-                        )
-                        
-                }
-
-                // ======= 提示词配置 =======
-                SettingsSection(
-                        title = stringResource(R.string.settings_prompt_section),
-                        icon = Icons.Default.Message,
-                        containerColor = cardContainerColor
-                ) {
-                        CompactSettingsItem(
-                                title = stringResource(R.string.settings_prompt_title),
-                                subtitle = stringResource(id = R.string.settings_system_prompts_subtitle),
-                                icon = Icons.Default.ChatBubble,
-                                onClick = navigateToModelPrompts
-                        )
-                        
-                        // 新增：人设卡生成
-                        CompactSettingsItem(
-                                title = stringResource(R.string.persona_card_generation),
-                                subtitle = stringResource(R.string.persona_card_generation_desc),
-                                icon = Icons.Default.Face,
-                                onClick = navigateToPersonaCardGeneration
-                        )
-                        
-                        // 新增：Waifu模式设置
-                        CompactSettingsItem(
-                                title = stringResource(R.string.waifu_mode_settings),
-                                subtitle = stringResource(R.string.waifu_mode_settings_desc),
-                                icon = Icons.Default.EmojiEmotions,
-                                onClick = navigateToWaifuModeSettings
-                        )
-                }
-
-                // ======= 上下文和总结设置 =======
-                SettingsSection(
-                        title = stringResource(id = R.string.settings_section_context_summary),
-                        icon = Icons.Default.Analytics,
-                        containerColor = cardContainerColor
-                ) {
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_section_context_summary),
-                                subtitle = stringResource(id = R.string.settings_context_summary_subtitle),
-                                icon = Icons.Default.Tune,
-                                onClick = navigateToContextSummarySettings
-                        )
-                }
-
-                // ======= 数据和权限 =======
-                SettingsSection(
-                        title = stringResource(id = R.string.settings_data_permissions),
-                        icon = Icons.Default.Security,
-                        containerColor = cardContainerColor
-                ) {
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_tool_permissions),
-                                subtitle = stringResource(id = R.string.settings_tool_permissions_subtitle),
-                                icon = Icons.Default.AdminPanelSettings,
-                                onClick = navigateToToolPermissions
-                        )
-
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_data_backup),
-                                subtitle = stringResource(id = R.string.settings_data_backup_desc),
-                                icon = Icons.Default.CloudUpload,
-                                onClick = navigateToChatBackupSettings
-                        )
-                        
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_chat_history_management),
-                                subtitle = stringResource(id = R.string.settings_chat_history_management_subtitle),
-                                icon = Icons.Default.ManageHistory,
-                                onClick = navigateToChatHistorySettings
-                        )
-
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_token_usage_stats),
-                                subtitle = stringResource(id = R.string.settings_token_usage_subtitle),
-                                icon = Icons.Default.Analytics,
-                                onClick = navigateToTokenUsageStatistics
-                        )
-
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_performance_monitor),
-                                subtitle = stringResource(id = R.string.settings_performance_monitor_subtitle),
-                                icon = Icons.Default.Speed,
-                                onClick = navigateToPerformanceMonitor
-                        )
-                }
-
-                // ======= 隐私与数据清理 =======
-                SettingsSection(
-                        title = stringResource(id = R.string.settings_privacy_data_cleanup),
-                        icon = Icons.Default.DeleteSweep,
-                        containerColor = cardContainerColor
-                ) {
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_clear_cookies),
-                                subtitle = stringResource(id = R.string.settings_clear_cookies_subtitle),
-                                icon = Icons.Default.DeleteSweep,
-                                onClick = { showClearCookieConfirm = true }
-                        )
-                }
-
-                // ======= 外部调用 =======
-                SettingsSection(
-                        title = stringResource(id = R.string.settings_section_external_calls),
-                        icon = Icons.Default.SettingsEthernet,
-                        containerColor = cardContainerColor
-                ) {
-                        CompactSettingsItem(
-                                title = stringResource(id = R.string.settings_external_http_chat),
-                                subtitle = stringResource(id = R.string.settings_external_http_chat_subtitle),
-                                icon = Icons.Default.SettingsEthernet,
-                                onClick = navigateToExternalHttpChatSettings
-                        )
-                }
-
-                // 底部间距
-                Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        if (showClearCookieConfirm) {
-                AlertDialog(
-                        onDismissRequest = { showClearCookieConfirm = false },
-                        title = { Text(stringResource(R.string.clear_cookies_dialog_title)) },
-                        text = { Text(stringResource(R.string.clear_cookies_dialog_message)) },
-                        confirmButton = {
-                                TextButton(
-                                        onClick = {
-                                                showClearCookieConfirm = false
-                                                scope.launch {
-                                                        try {
-                                                                CookiePrivacyManager.clearAllCookies()
-                                                                Toast.makeText(
-                                                                        context,
-                                                                        context.getString(R.string.clear_cookies_success),
-                                                                        Toast.LENGTH_SHORT
-                                                                ).show()
-                                                        } catch (e: Exception) {
-                                                                AppLogger.e("SettingsScreen", "Failed to clear cookies", e)
-                                                                Toast.makeText(
-                                                                        context,
-                                                                        context.getString(R.string.clear_cookies_failed),
-                                                                        Toast.LENGTH_SHORT
-                                                                ).show()
-                                                        }
-                                                }
-                                        }
-                                ) {
-                                        Text(stringResource(R.string.clear_cookies_confirm))
-                                }
+                            }
                         },
-                        dismissButton = {
-                                TextButton(onClick = { showClearCookieConfirm = false }) {
-                                        Text(stringResource(android.R.string.cancel))
-                                }
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = modelName,
+                        onValueChange = { modelName = it },
+                        label = { Text(stringResource(R.string.ava_brain_model_name)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("gpt-4o", "gemini-2.5-pro", "claude-sonnet-4-5", "deepseek-chat").forEach { preset ->
+                            FilterChip(
+                                selected = modelName == preset,
+                                onClick = { modelName = preset },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                            )
                         }
-                )
-        }
-}
-@Composable
-private fun SettingsSection(
-        title: String,
-        icon: ImageVector,
-        containerColor: Color,
-        content: @Composable ColumnScope.() -> Unit
-) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                // 分组标题
-                Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(vertical = 6.dp)
-                ) {
-                        Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                                text = title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                        )
-                }
-                
-                // 内容区域
-                Card(
+                    }
+
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                                containerColor = containerColor
-                        )
-                ) {
-                        Column(
-                                modifier = Modifier.padding(12.dp),
-                                content = content
-                        )
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    modelConfigManager.updateModelConfig(
+                                        configId = activeConfigId,
+                                        apiKey = apiKey.trim(),
+                                        apiEndpoint = proxyUrl.trim(),
+                                        modelName = modelName.trim(),
+                                        apiProviderType = providerType
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.ava_brain_saved),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(stringResource(R.string.ava_brain_save))
+                        }
+
+                        OutlinedButton(onClick = navigateToModelConfig) {
+                            Text(stringResource(R.string.ava_brain_full_config))
+                        }
+                    }
                 }
+            }
         }
+
+        // 2. Голос
+        AvaCoreCard(
+            icon = Icons.Default.GraphicEq,
+            title = stringResource(R.string.ava_card_voice_title),
+            subtitle = "TTS: ${ttsType.name} • STT: ${sttType.name} (ru-RU)",
+            containerColor = cardContainerColor,
+            onHeaderClick = navigateToSpeechServicesSettings
+        ) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            val currentHttp = speechPrefs.getTtsHttpConfigSnapshot()
+                            speechPrefs.saveTtsHttpConfig(currentHttp.copy(localeTag = "ru-RU"))
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.ava_voice_ru_female_applied),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.ava_voice_ru_female_preset),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(onClick = navigateToSpeechServicesSettings) {
+                    Text(stringResource(R.string.ava_voice_full_config))
+                }
+            }
+        }
+
+        // 3. Права ассистента
+        AvaCoreCard(
+            icon = Icons.Default.Security,
+            title = stringResource(R.string.ava_card_permissions_title),
+            subtitle = stringResource(R.string.ava_card_permissions_desc),
+            containerColor = cardContainerColor
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+            PermissionStatusRow(
+                label = stringResource(R.string.ava_perm_accessibility),
+                granted = accessibilityEnabled,
+                onAction = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+            PermissionStatusRow(
+                label = stringResource(R.string.ava_perm_overlay),
+                granted = overlayEnabled,
+                onAction = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        context.startActivity(
+                            Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:${context.packageName}")
+                            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        )
+                    }
+                }
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+            PermissionStatusRow(
+                label = stringResource(R.string.ava_perm_mic),
+                granted = micEnabled,
+                onAction = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+            )
+        }
+
+        // 4. Алгоритмы (Макросы)
+        AvaCoreCard(
+            icon = Icons.Default.AccountTree,
+            title = stringResource(R.string.ava_card_macros_title),
+            subtitle = stringResource(R.string.ava_macros_count, workflowCount + recordedMacros.size),
+            containerColor = cardContainerColor,
+            trailing = {
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            onHeaderClick = navigateToWorkflow
+        ) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        if (autopilotState.isRecordingMacro) {
+                            scope.launch {
+                                val saved = AvaMacroRecorder.stopAndSave(context, "Алгоритм AVA", "")
+                                val msg = if (saved != null) "Алгоритм сохранён" else "Шаги не записаны"
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        } else {
+                            AvaMacroRecorder.startRecording(context)
+                            Toast.makeText(context, "Запись алгоритма запущена", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FiberManualRecord,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (autopilotState.isRecordingMacro) "Остановить и сохранить" else "Запомнить алгоритм")
+                }
+                OutlinedButton(onClick = navigateToWorkflow) {
+                    Text(stringResource(R.string.ava_macros_open))
+                }
+            }
+            if (recordedMacros.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                recordedMacros.take(4).forEach { macro ->
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(macro.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                text = "Триггер: «${macro.voiceTrigger}» • Запусков: ${macro.usageCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { AvaMacroRunner.launchMacro(context, macro) }) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Запустить")
+                        }
+                        IconButton(onClick = { scope.launch { macroDao.deleteMacro(macro.id) } }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Удалить")
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Скрытый раздел: Инженерные настройки
+        Surface(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = navigateToEngineeringSettings),
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xB311192B),
+            border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0x80F6C270), Color(0x804EE2EC))))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Build,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.ava_engineering_settings_title),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = stringResource(R.string.ava_engineering_settings_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+    }
 }
 
 @Composable
-private fun CompactSettingsItem(
-        title: String,
-        subtitle: String,
-        icon: ImageVector,
-        onClick: () -> Unit
+private fun AvaCoreCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    containerColor: Color,
+    trailing: (@Composable () -> Unit)? = null,
+    onHeaderClick: (() -> Unit)? = null,
+    content: (@Composable () -> Unit)? = null
 ) {
-        Row(
-                modifier = Modifier
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(Color(0x80F6C270), Color(0x804EE2EC))))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+            Row(
+                modifier =
+                    Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onClick() }
-                        .padding(8.dp),
+                        .let { mod -> if (onHeaderClick != null) mod.clickable(onClick = onHeaderClick) else mod },
                 verticalAlignment = Alignment.CenterVertically
-        ) {
-                Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                )
-                
-                Spacer(modifier = Modifier.width(12.dp))
-                
-                Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                                text = title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFF16243B),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = Color(0xFFF6C270),
+                            modifier = Modifier.size(22.dp)
                         )
-                        Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                        )
+                    }
                 }
-                
-                Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (trailing != null) {
+                    trailing()
+                }
+            }
+            if (content != null) {
+                content()
+            }
         }
+    }
+}
+
+@Composable
+private fun PermissionStatusRow(
+    label: String,
+    granted: Boolean,
+    onAction: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.WarningAmber,
+            contentDescription = null,
+            tint = if (granted) Color(0xFF10B981) else Color(0xFFF59E0B),
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text =
+                    if (granted) {
+                        stringResource(R.string.ava_perm_granted)
+                    } else {
+                        stringResource(R.string.ava_perm_missing)
+                    },
+                style = MaterialTheme.typography.labelSmall,
+                color = if (granted) Color(0xFF10B981) else Color(0xFFF59E0B)
+            )
+        }
+        TextButton(onClick = onAction) {
+            Text(stringResource(R.string.ava_perm_open_settings))
+        }
+    }
 }

@@ -41,6 +41,21 @@ data class Mp4AvatarModel(
     }
 
     companion object {
+
+        fun createAvaDefault(): Mp4AvatarModel {
+            val emotionMap = mapOf(
+                AvatarEmotion.IDLE to "idle.mp4",
+                AvatarEmotion.SPEAKING to "speaking.mp4",
+                AvatarEmotion.HAPPY to "happy.mp4"
+            )
+            return Mp4AvatarModel(
+                id = "ava_default_mp4",
+                name = "AVA",
+                basePath = "avatars/ava",
+                emotionToFileMap = emotionMap,
+                availableFiles = emotionMap.values.toList()
+            )
+        }
         fun createStandard(
             id: String,
             name: String,
@@ -50,6 +65,7 @@ data class Mp4AvatarModel(
             val emotionMap = mapOf(
                 AvatarEmotion.IDLE to "idle.$fileExtension",
                 AvatarEmotion.LISTENING to "listening.$fileExtension",
+                AvatarEmotion.SPEAKING to "speaking.$fileExtension",
                 AvatarEmotion.THINKING to "thinking.$fileExtension",
                 AvatarEmotion.HAPPY to "happy.$fileExtension",
                 AvatarEmotion.SAD to "sad.$fileExtension",

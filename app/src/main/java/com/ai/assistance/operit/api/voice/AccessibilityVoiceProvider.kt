@@ -666,7 +666,22 @@ class SimpleVoiceProvider(
             }
         }
 
-        val requestedTag = currentLocaleTag.ifBlank { Locale.getDefault().toLanguageTag() }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && currentVoiceId.isNullOrBlank()) {
+            val femaleRuHints = listOf("ru-ru-x-dfc", "ru-ru-x-ruf", "ru-ru-x-sfb", "female", "elena", "irina", "svetlana", "milena", "katya", "tatiana", "oksana", "woman")
+            val ruVoices = textToSpeech.voices?.filter { it.locale?.language.equals("ru", ignoreCase = true) }.orEmpty()
+            val preferredFemaleVoice =
+                ruVoices.firstOrNull { v ->
+                    val name = v.name.lowercase()
+                    femaleRuHints.any { hint -> name.contains(hint) }
+                } ?: ruVoices.firstOrNull()
+            if (preferredFemaleVoice != null && textToSpeech.setVoice(preferredFemaleVoice) == TextToSpeech.SUCCESS) {
+                currentVoiceId = preferredFemaleVoice.name
+                currentLocaleTag = preferredFemaleVoice.locale.toLanguageTag()
+                return
+            }
+        }
+
+        val requestedTag = currentLocaleTag.ifBlank { "ru-RU" }
         val targetLocale = resolveBestLocale(textToSpeech, requestedTag)
         if (targetLocale == null) {
             throw TtsException(

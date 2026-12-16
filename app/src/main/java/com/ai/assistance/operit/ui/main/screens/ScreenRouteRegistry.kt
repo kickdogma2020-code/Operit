@@ -361,6 +361,10 @@ object ScreenRouteRegistry {
                 screen = Screen.UserPreferencesSettings
             ),
             hostEntryDefinition(
+                entryId = "hidden.engineering_settings",
+                screen = Screen.EngineeringSettings
+            ),
+            hostEntryDefinition(
                 entryId = "hidden.chat_history_settings",
                 screen = Screen.ChatHistorySettings,
                 launchNavItem = NavItem.ChatHistorySettings

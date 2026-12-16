@@ -618,6 +618,44 @@ sealed class Screen(
                     navigateToTokenUsageStatistics = { navigateTo(TokenUsageStatistics) },
                     navigateToPerformanceMonitor = { navigateTo(PerformanceMonitor) },
                     navigateToContextSummarySettings = { navigateTo(ContextSummarySettings) },
+                    navigateToLayoutAdjustmentSettings = { navigateTo(LayoutAdjustmentSettings) },
+                    navigateToWorkflow = { navigateTo(Workflow) },
+                    navigateToEngineeringSettings = { navigateTo(EngineeringSettings) }
+            )
+        }
+    }
+
+    data object EngineeringSettings :
+            Screen(navItem = NavItem.Settings, titleRes = R.string.ava_engineering_settings_title) {
+        @Composable
+        override fun Content(
+                navController: NavController,
+                navigateTo: ScreenNavigationHandler,
+                onGoBack: () -> Unit,
+                hasBackgroundImage: Boolean,
+                onLoading: (Boolean) -> Unit,
+                onError: (String) -> Unit,
+                onGestureConsumed: (Boolean) -> Unit
+        ) {
+            EngineeringSettingsScreen(
+                    navigateToUserPreferences = { navigateTo(UserPreferencesSettings) },
+                    navigateToToolPermissions = { navigateTo(ToolPermission) },
+                    navigateToGitHubAccount = { navigateTo(GitHubAccount) },
+                    navigateToModelConfig = { navigateTo(ModelConfig) },
+                    navigateToThemeSettings = { navigateTo(ThemeSettings) },
+                    navigateToGlobalDisplaySettings = { navigateTo(GlobalDisplaySettings) },
+                    navigateToModelPrompts = { navigateTo(ModelPromptsSettings) },
+                    navigateToFunctionalConfig = { navigateTo(FunctionalConfig) },
+                    navigateToChatHistorySettings = { navigateTo(ChatHistorySettings) },
+                    navigateToChatBackupSettings = { navigateTo(ChatBackupSettings) },
+                    navigateToLanguageSettings = { navigateTo(LanguageSettings) },
+                    navigateToSpeechServicesSettings = { navigateTo(SpeechServicesSettings) },
+                    navigateToExternalHttpChatSettings = { navigateTo(ExternalHttpChatSettings) },
+                    navigateToPersonaCardGeneration = { navigateTo(PersonaCardGeneration) },
+                    navigateToWaifuModeSettings = { navigateTo(WaifuModeSettings) },
+                    navigateToTokenUsageStatistics = { navigateTo(TokenUsageStatistics) },
+                    navigateToPerformanceMonitor = { navigateTo(PerformanceMonitor) },
+                    navigateToContextSummarySettings = { navigateTo(ContextSummarySettings) },
                     navigateToLayoutAdjustmentSettings = { navigateTo(LayoutAdjustmentSettings) }
             )
         }

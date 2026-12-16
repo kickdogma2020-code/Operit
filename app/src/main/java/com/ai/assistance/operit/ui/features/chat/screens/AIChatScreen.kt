@@ -402,6 +402,10 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
 
     // Floating window mode state
     val isFloatingMode by actualViewModel.isFloatingMode.collectAsState()
+    val isPlaying by actualViewModel.isPlaying.collectAsState()
+    val jarvisUserMessage by actualViewModel.userMessage.collectAsState()
+    var avaJarvisMode by rememberSaveable { mutableStateOf(true) }
+    var isAutopilotMode by rememberSaveable { mutableStateOf(false) }
     val canDrawOverlays = remember { mutableStateOf(Settings.canDrawOverlays(context)) }
 
     // UI state
@@ -911,6 +915,50 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                             initialConfigurationSaveFailed = false
                             onNavigateToOnboardingModelConfig()
                         }
+                )
+            } else if (avaJarvisMode && !isFloatingMode) {
+                AvaJarvisHomeView(
+                    modifier = Modifier.fillMaxSize().padding(paddingValues),
+                    chatHistory = chatHistory,
+                    isLoading = isLoading,
+                    isSpeaking = isPlaying,
+                    isAutopilotMode = isAutopilotMode,
+                    onToggleAutopilotMode = { isAutopilotMode = it },
+                    userMessage = jarvisUserMessage,
+                    onUserMessageChange = { actualViewModel.updateUserMessage(it) },
+                    onSendMessage = { promptType ->
+                        val goalText = jarvisUserMessage.text.trim()
+                        if (goalText.isNotEmpty()) {
+                            coroutineScope.launch {
+                                val matchedMacro = AvaMacroRunner.findMatchingMacro(context, goalText)
+                                if (matchedMacro != null) {
+                                    actualViewModel.updateUserMessage(TextFieldValue(""))
+                                    AvaMacroRunner.launchMacro(context, matchedMacro)
+                                } else if (isAutopilotMode) {
+                                    actualViewModel.updateUserMessage(TextFieldValue(""))
+                                    AvaAutopilotEngine.launchGoal(context, goalText)
+                                } else {
+                                    actualViewModel.sendUserMessage(promptType)
+                                }
+                            }
+                        }
+                    },
+                    onCancelMessage = {
+                        if (isAutopilotMode) {
+                            AvaAutopilotStateHolder.requestStop()
+                        } else {
+                            actualViewModel.cancelCurrentMessage()
+                        }
+                    },
+                    onVoiceButtonClick = {
+                        actualViewModel.onFloatingButtonClick(
+                            mode = FloatingMode.FULLSCREEN,
+                            permissionLauncher = requestMicrophonePermissionLauncher,
+                            colorScheme = colorScheme,
+                            typography = typography
+                        )
+                    },
+                    onSwitchToFullChat = { avaJarvisMode = false }
                 )
             } else {
                 Box(

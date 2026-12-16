@@ -1,5 +1,5 @@
  <resources>
-    <string name="app_name">Operit AI</string>
+    <string name="app_name">AVA</string>
     <string name="accessibility_service_description">Used to obtain the UI hierarchy, providing faster interface analysis capabilities for AI assistants, and does not collect or store any personal information.</string>
     
     <!-- Model selector related -->
@@ -8524,4 +8524,46 @@
     <string name="market_version_too_low_message">Current client version %1$s is lower than the minimum required version %2$s for this resource. Please update the client before downloading.</string>
     <string name="market_version_too_high_message">Current client version %1$s is higher than the maximum supported version %2$s for this resource. Please use a supported client version.</string>
     <string name="thinking_config_invalid_json">Invalid Thinking Configuration</string>
+
+    <!-- AVA Jarvis UI & Simplified Settings -->
+    <string name="ava_mode_chat">Chat</string>
+    <string name="ava_mode_autopilot">Autopilot</string>
+    <string name="ava_status_idle">Ready for command</string>
+    <string name="ava_status_listening">Listening…</string>
+    <string name="ava_status_thinking">Thinking…</string>
+    <string name="ava_status_speaking">Speaking…</string>
+    <string name="ava_status_autopilot">Autopilot active</string>
+    <string name="ava_jarvis_toggle_on">AVA Mode</string>
+    <string name="ava_jarvis_toggle_off">Full Chat</string>
+    <string name="ava_tap_to_speak">Tap to speak</string>
+    <string name="ava_action_log_title">Dialogue &amp; Action Feed</string>
+    <string name="ava_input_placeholder">Command for AVA…</string>
+    <string name="ava_settings_subtitle">Minimalist assistant control center</string>
+    <string name="ava_card_brain_title">Brain (API)</string>
+    <string name="ava_card_brain_desc">Proxy URL, API key, and model selection or manual input</string>
+    <string name="ava_card_voice_title">Voice</string>
+    <string name="ava_card_voice_desc">TTS/STT, Russian language and female voice default</string>
+    <string name="ava_card_permissions_title">Assistant Permissions</string>
+    <string name="ava_card_permissions_desc">Accessibility, overlay window and microphone</string>
+    <string name="ava_card_macros_title">Algorithms (Macros)</string>
+    <string name="ava_card_macros_desc">Saved workflows and voice triggers</string>
+    <string name="ava_engineering_settings_title">Engineering Settings</string>
+    <string name="ava_engineering_settings_desc">Ubuntu terminal, MCP/ToolPkg, memory, backups and debug</string>
+    <string name="ava_perm_accessibility">Accessibility Service</string>
+    <string name="ava_perm_overlay">Display over other apps</string>
+    <string name="ava_perm_mic">Microphone access</string>
+    <string name="ava_perm_granted">Active</string>
+    <string name="ava_perm_missing">Disabled</string>
+    <string name="ava_perm_open_settings">Configure</string>
+    <string name="ava_brain_proxy_url">Proxy / Base URL</string>
+    <string name="ava_brain_api_key">API Key</string>
+    <string name="ava_brain_model_name">Model name (or pick below)</string>
+    <string name="ava_brain_save">Save profile</string>
+    <string name="ava_brain_full_config">All providers &amp; parameters</string>
+    <string name="ava_voice_ru_female_preset">Russian female voice by default</string>
+    <string name="ava_voice_ru_female_applied">Russian language and female voice default applied</string>
+    <string name="ava_voice_full_config">Advanced speech settings</string>
+    <string name="ava_macros_count">Saved algorithms: %1$d</string>
+    <string name="ava_macros_open">Open algorithms</string>
+    <string name="ava_brain_saved">Model settings saved</string>
 </resources>

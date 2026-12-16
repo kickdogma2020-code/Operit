@@ -12,16 +12,20 @@ import com.ai.assistance.operit.data.dao.ChatDao
 import com.ai.assistance.operit.data.dao.MessageDao
 import com.ai.assistance.operit.data.dao.MessageVariantDao
 import com.ai.assistance.operit.data.dao.TokenUsageDao
+import com.ai.assistance.operit.data.dao.AvaMacroDao
+import com.ai.assistance.operit.data.dao.AvaLearningRuleDao
 import com.ai.assistance.operit.data.model.ChatEntity
 import com.ai.assistance.operit.data.model.MessageEntity
 import com.ai.assistance.operit.data.model.MessageVariantEntity
 import com.ai.assistance.operit.data.model.TokenStatsModelEntity
 import com.ai.assistance.operit.data.model.TokenUsageRecordEntity
+import com.ai.assistance.operit.data.model.AvaMacroEntity
+import com.ai.assistance.operit.data.model.AvaLearningRuleEntity
 import com.ai.assistance.operit.util.AppLogger
 import java.io.File
 import java.util.UUID
 
-private const val APP_DATABASE_VERSION = 21
+private const val APP_DATABASE_VERSION = 23
 
 /** 应用数据库，包含聊天表和消息表 */
 @Database(
@@ -31,6 +35,8 @@ private const val APP_DATABASE_VERSION = 21
         MessageVariantEntity::class,
         TokenUsageRecordEntity::class,
         TokenStatsModelEntity::class,
+        AvaMacroEntity::class,
+        AvaLearningRuleEntity::class,
     ],
     version = APP_DATABASE_VERSION,
     exportSchema = false
@@ -44,6 +50,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun messageVariantDao(): MessageVariantDao
     abstract fun chatContentDao(): ChatContentDao
     abstract fun tokenUsageDao(): TokenUsageDao
+    abstract fun avaMacroDao(): AvaMacroDao
+    abstract fun avaLearningRuleDao(): AvaLearningRuleDao
 
     companion object {
         const val DATABASE_VERSION = APP_DATABASE_VERSION
@@ -237,6 +245,67 @@ abstract class AppDatabase : RoomDatabase() {
             }
 
         /** v20 -> v21: token statistics schema and Room-declared message indexes. */
+
+        private val MIGRATION_21_22 =
+            object : Migration(21, 22) {
+                private val createSql =
+                    """
+                        CREATE TABLE IF NOT EXISTS `ava_macros` (
+                            `id` TEXT NOT NULL,
+                            `name` TEXT NOT NULL,
+                            `voiceTrigger` TEXT NOT NULL,
+                            `stepsJson` TEXT NOT NULL,
+                            `createdAt` INTEGER NOT NULL,
+                            `updatedAt` INTEGER NOT NULL,
+                            `usageCount` INTEGER NOT NULL DEFAULT 0,
+                            PRIMARY KEY(`id`)
+                        )
+                    """.trimIndent()
+
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(createSql)
+                }
+
+                override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+                    val stmt = connection.prepare(createSql)
+                    try {
+                        stmt.step()
+                    } finally {
+                        stmt.close()
+                    }
+                }
+            }
+
+
+        private val MIGRATION_22_23 =
+            object : Migration(22, 23) {
+                private val createSql =
+                    """
+                        CREATE TABLE IF NOT EXISTS `ava_learning_rules` (
+                            `id` TEXT NOT NULL,
+                            `situation` TEXT NOT NULL,
+                            `correctAction` TEXT NOT NULL,
+                            `ruleType` TEXT NOT NULL DEFAULT 'correction',
+                            `hitCount` INTEGER NOT NULL DEFAULT 1,
+                            `updatedAt` INTEGER NOT NULL,
+                            PRIMARY KEY(`id`)
+                        )
+                    """.trimIndent()
+
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL(createSql)
+                }
+
+                override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+                    val stmt = connection.prepare(createSql)
+                    try {
+                        stmt.step()
+                    } finally {
+                        stmt.close()
+                    }
+                }
+            }
+
         internal val MIGRATION_20_21 =
             object : Migration(20, 21) {
                 override fun migrate(db: SupportSQLiteDatabase) {
@@ -533,7 +602,9 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_17_18,
                     MIGRATION_18_19,
                     MIGRATION_19_20,
-                    MIGRATION_20_21
+                    MIGRATION_20_21,
+                    MIGRATION_21_22,
+                    MIGRATION_22_23
                 )
                 .build()
 

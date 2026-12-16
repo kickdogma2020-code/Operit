@@ -354,7 +354,8 @@ class AvatarModelFactoryImpl : AvatarModelFactory {
 
         val candidates = linkedMapOf(
             AvatarEmotion.IDLE to listOf("idle", "default", "normal", "standby"),
-            AvatarEmotion.LISTENING to listOf("listening", "talking", "speak", "speaking", "chat"),
+            AvatarEmotion.LISTENING to listOf("listening", "listen", "chat"),
+            AvatarEmotion.SPEAKING to listOf("speaking", "speak", "talk", "talking"),
             AvatarEmotion.THINKING to listOf("thinking", "think", "loading"),
             AvatarEmotion.HAPPY to listOf("happy", "smile", "joy"),
             AvatarEmotion.SAD to listOf("sad", "cry", "crying", "angry", "mad"),

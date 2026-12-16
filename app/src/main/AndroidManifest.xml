@@ -318,6 +318,13 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".services.floating.AvaAutopilotOverlayService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+
+        <service
             android:name=".core.tools.system.ScreenCaptureService"
             android:enabled="true"
             android:exported="false"

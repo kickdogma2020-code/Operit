@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Operit</string>
+    <string name="app_name">AVA</string>
     <string name="accessibility_service_description">Используется для получения иерархии интерфейса: ассистенты ИИ быстрее анализируют экран. Личные данные не собираются и не сохраняются.</string>
     <string name="model_selector_title">Выбрать конфигурацию модели</string>
     <string name="model_selector_toggle">Показывать выбор модели</string>
@@ -7734,4 +7734,46 @@
     <string name="market_version_too_low_message">Текущая версия клиента %1$s ниже минимально требуемой версии %2$s для этого ресурса. Обновите клиент перед скачиванием.</string>
     <string name="market_version_too_high_message">Текущая версия клиента %1$s выше максимально поддерживаемой версии %2$s для этого ресурса. Используйте поддерживаемую версию клиента.</string>
     <string name="thinking_config_invalid_json">Недопустимая конфигурация рассуждений</string>
+
+    <!-- AVA Jarvis UI & Simplified Settings -->
+    <string name="ava_mode_chat">Чат</string>
+    <string name="ava_mode_autopilot">Автопилот</string>
+    <string name="ava_status_idle">Готова к команде</string>
+    <string name="ava_status_listening">Слушаю…</string>
+    <string name="ava_status_thinking">Думаю…</string>
+    <string name="ava_status_speaking">Говорю…</string>
+    <string name="ava_status_autopilot">Автопилот активен</string>
+    <string name="ava_jarvis_toggle_on">Режим AVA</string>
+    <string name="ava_jarvis_toggle_off">Полный чат</string>
+    <string name="ava_tap_to_speak">Нажмите, чтобы сказать</string>
+    <string name="ava_action_log_title">Лента диалога и действий</string>
+    <string name="ava_input_placeholder">Команда для AVA…</string>
+    <string name="ava_settings_subtitle">Минималистичная панель управления ассистентом</string>
+    <string name="ava_card_brain_title">Мозг (API)</string>
+    <string name="ava_card_brain_desc">Proxy URL, API-ключ и выбор или ручной ввод модели</string>
+    <string name="ava_card_voice_title">Голос</string>
+    <string name="ava_card_voice_desc">TTS/STT, русский язык и женский голос по умолчанию</string>
+    <string name="ava_card_permissions_title">Права ассистента</string>
+    <string name="ava_card_permissions_desc">Accessibility, наложение поверх окон и микрофон</string>
+    <string name="ava_card_macros_title">Алгоритмы (Макросы)</string>
+    <string name="ava_card_macros_desc">Сохранённые сценарии и голосовые триггеры</string>
+    <string name="ava_engineering_settings_title">Инженерные настройки</string>
+    <string name="ava_engineering_settings_desc">Терминал Ubuntu, MCP/ToolPkg, память, резервные копии и отладка</string>
+    <string name="ava_perm_accessibility">Служба специальных возможностей</string>
+    <string name="ava_perm_overlay">Поверх других окон</string>
+    <string name="ava_perm_mic">Доступ к микрофону</string>
+    <string name="ava_perm_granted">Активно</string>
+    <string name="ava_perm_missing">Отключено</string>
+    <string name="ava_perm_open_settings">Настроить</string>
+    <string name="ava_brain_proxy_url">Proxy / Base URL</string>
+    <string name="ava_brain_api_key">API-ключ</string>
+    <string name="ava_brain_model_name">Имя модели (или выберите ниже)</string>
+    <string name="ava_brain_save">Сохранить профиль</string>
+    <string name="ava_brain_full_config">Все провайдеры и параметры</string>
+    <string name="ava_voice_ru_female_preset">Русский женский голос по умолчанию</string>
+    <string name="ava_voice_ru_female_applied">Включён русский язык и женский голос по умолчанию</string>
+    <string name="ava_voice_full_config">Расширенные настройки речи</string>
+    <string name="ava_macros_count">Сохранённых алгоритмов: %1$d</string>
+    <string name="ava_macros_open">Открыть алгоритмы</string>
+    <string name="ava_brain_saved">Настройки модели сохранены</string>
 </resources>

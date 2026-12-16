@@ -11,6 +11,9 @@ enum class AvatarEmotion {
     /** State of actively listening. */
     LISTENING,
 
+    /** State of speaking / voice output. */
+    SPEAKING,
+
     /** State of processing or thinking. */
     THINKING,
 
