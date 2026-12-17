@@ -551,7 +551,10 @@ fun PermissionStatusItem(title: String, isGranted: Boolean, onClick: () -> Unit)
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
+        ) {
             // 状态指示点
             Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(contentColor))
 
@@ -561,12 +564,21 @@ fun PermissionStatusItem(title: String, isGranted: Boolean, onClick: () -> Unit)
             Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2
             )
         }
 
+        Spacer(modifier = Modifier.width(12.dp))
+
         // 状态文本
-        Text(text = statusText, style = MaterialTheme.typography.bodySmall, color = contentColor)
+        Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+        )
     }
 }
 

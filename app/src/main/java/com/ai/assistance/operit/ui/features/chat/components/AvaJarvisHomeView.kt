@@ -1,6 +1,16 @@
 package com.ai.assistance.operit.ui.features.chat.components
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +80,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -146,6 +157,108 @@ fun AvaJarvisHomeView(
     var avatarLoadFailed by remember { mutableStateOf(false) }
 
     var isTextInputVisible by remember { mutableStateOf(false) }
+    var isVoiceListening by remember { mutableStateOf(false) }
+    var liveTranscript by remember { mutableStateOf("") }
+
+    val speechRecognizer = remember {
+        if (SpeechRecognizer.isRecognitionAvailable(context)) {
+            SpeechRecognizer.createSpeechRecognizer(context)
+        } else {
+            null
+        }
+    }
+
+    fun startRussianVoiceInput() {
+        val recognizer = speechRecognizer
+        if (recognizer == null) {
+            Toast.makeText(
+                context,
+                "Распознавание речи Google недоступно на устройстве",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        liveTranscript = ""
+        isVoiceListening = true
+        try {
+            recognizer.startListening(intent)
+        } catch (e: Exception) {
+            isVoiceListening = false
+            Toast.makeText(context, "Ошибка микрофона: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startRussianVoiceInput()
+        } else {
+            Toast.makeText(context, "Нужен доступ к микрофону", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    DisposableEffect(speechRecognizer) {
+        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                isVoiceListening = true
+            }
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {
+                isVoiceListening = false
+            }
+            override fun onError(error: Int) {
+                isVoiceListening = false
+                liveTranscript = ""
+                if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_CLIENT) {
+                    Toast.makeText(context, "Не удалось распознать речь (код $error)", Toast.LENGTH_SHORT).show()
+                }
+            }
+            override fun onResults(results: Bundle?) {
+                isVoiceListening = false
+                val spoken = results
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                liveTranscript = ""
+                if (spoken.isNotEmpty()) {
+                    onUserMessageChange(TextFieldValue(spoken))
+                    scope.launch {
+                        delay(80)
+                        onSendMessage(PromptFunctionType.CHAT)
+                    }
+                }
+            }
+            override fun onPartialResults(partialResults: Bundle?) {
+                val partial = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                    .orEmpty()
+                if (partial.isNotEmpty()) {
+                    liveTranscript = partial
+                }
+            }
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        onDispose {
+            try {
+                speechRecognizer?.stopListening()
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {}
+        }
+    }
     var correctionDraft by remember { mutableStateOf("") }
     var attachedFiles by remember { mutableStateOf<List<AvaAttachedFile>>(emptyList()) }
     val supportedMimeTypes = remember {
@@ -189,13 +302,14 @@ fun AvaJarvisHomeView(
         when {
             autopilotState.isRunning -> stringResource(R.string.ava_mode_autopilot)
             autopilotState.isRecordingMacro -> "Запись"
+            isVoiceListening -> "Слушаю..."
             isSpeaking -> stringResource(R.string.ava_status_speaking)
             isLoading -> stringResource(R.string.ava_status_thinking)
             isAutopilotMode -> stringResource(R.string.ava_status_autopilot)
             else -> stringResource(R.string.ava_status_idle)
         }
 
-    val isActive = isSpeaking || isLoading || autopilotState.isRunning || autopilotState.isRecordingMacro
+    val isActive = isVoiceListening || isSpeaking || isLoading || autopilotState.isRunning || autopilotState.isRecordingMacro
 
     val lastAssistantText =
         remember(chatHistory) {
@@ -212,6 +326,7 @@ fun AvaJarvisHomeView(
     val cardHint =
         when {
             autopilotState.isRunning -> "Автопилот • шаг ${autopilotState.currentStepIndex}"
+            isVoiceListening -> "Слушаю русскую речь..."
             autopilotState.isRecordingMacro -> "Запоминаю алгоритм..."
             isSpeaking -> "AVA отвечает..."
             isLoading -> "Думаю..."
@@ -221,6 +336,8 @@ fun AvaJarvisHomeView(
 
     val cardMessage =
         when {
+            isVoiceListening && liveTranscript.isNotBlank() -> liveTranscript
+            isVoiceListening -> "Говорите..."
             autopilotState.isRunning || autopilotState.isRecordingMacro ->
                 autopilotState.statusText.ifBlank { "Выполняю..." }
             lastAssistantText.isNotBlank() -> lastAssistantText
@@ -356,7 +473,7 @@ fun AvaJarvisHomeView(
                 )
                 AvaQuickActionPill(
                     icon = Icons.Outlined.Repeat,
-                    label = if (autopilotState.isRecordingMacro) "Сохранить" else "Макросы",
+                    label = if (autopilotState.isRecordingMacro) "Стоп запись" else "Запись",
                     selected = autopilotState.isRecordingMacro,
                     onClick = {
                         if (autopilotState.isRecordingMacro) {
@@ -434,8 +551,19 @@ fun AvaJarvisHomeView(
                         AvaAutopilotStateHolder.requestStop()
                     } else if (isLoading) {
                         onCancelMessage()
+                    } else if (isVoiceListening) {
+                        speechRecognizer?.stopListening()
+                        isVoiceListening = false
                     } else {
-                        onVoiceButtonClick()
+                        val hasMic = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (hasMic) {
+                            startRussianVoiceInput()
+                        } else {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
                     }
                 },
                 onKeyboardClick = { isTextInputVisible = !isTextInputVisible }

@@ -50,6 +50,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -88,6 +89,7 @@ import com.ai.assistance.operit.data.preferences.FunctionalConfigManager
 import com.ai.assistance.operit.data.preferences.ModelConfigManager
 import com.ai.assistance.operit.data.preferences.SpeechServicesPreferences
 import com.ai.assistance.operit.data.repository.UIHierarchyManager
+import com.ai.assistance.operit.services.AvaAccessibilityService
 import com.ai.assistance.operit.data.repository.WorkflowRepository
 import com.ai.assistance.operit.data.db.AppDatabase
 import com.ai.assistance.operit.core.tools.agent.AvaAutopilotStateHolder
@@ -182,7 +184,7 @@ fun SettingsScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch { accessibilityEnabled = UIHierarchyManager.isAccessibilityServiceEnabled(context) }
+                scope.launch { accessibilityEnabled = AvaAccessibilityService.isEnabled() || UIHierarchyManager.isAccessibilityServiceEnabled(context) }
                 overlayEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
                 micEnabled =
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -194,7 +196,7 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) {
-        accessibilityEnabled = UIHierarchyManager.isAccessibilityServiceEnabled(context)
+        accessibilityEnabled = AvaAccessibilityService.isEnabled() || UIHierarchyManager.isAccessibilityServiceEnabled(context)
         val cfgId = functionalConfigManager.getConfigIdForFunction(FunctionType.CHAT)
         activeConfigId = cfgId
         modelConfigManager.getModelConfig(cfgId)?.let { cfg ->
@@ -206,6 +208,24 @@ fun SettingsScreen(
         workflowCount = workflowRepo.getAllWorkflows().getOrNull()?.size ?: 0
     }
 
+    val avaDarkScheme = remember {
+        darkColorScheme(
+            primary = Color(0xFFF6C270),
+            onPrimary = Color(0xFF070C18),
+            secondary = Color(0xFF4EE2EC),
+            onSecondary = Color(0xFF070C18),
+            background = Color(0xFF070C18),
+            onBackground = Color(0xFFF5F7FA),
+            surface = Color(0xFF10192B),
+            onSurface = Color(0xFFF5F7FA),
+            surfaceVariant = Color(0xFF16243B),
+            onSurfaceVariant = Color(0xFFB6C2D9),
+            outline = Color(0xFF334766),
+            outlineVariant = Color(0xFF25344E)
+        )
+    }
+
+    MaterialTheme(colorScheme = avaDarkScheme) {
     Column(
         modifier =
             Modifier
@@ -220,7 +240,8 @@ fun SettingsScreen(
             Text(
                 text = "AVA",
                 style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFF5F7FA)
             )
             Text(
                 text = stringResource(R.string.ava_settings_subtitle),
@@ -302,9 +323,9 @@ fun SettingsScreen(
                         }
                     }
 
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = {
@@ -323,13 +344,24 @@ fun SettingsScreen(
                                     ).show()
                                 }
                             },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(stringResource(R.string.ava_brain_save))
+                            Text(
+                                text = stringResource(R.string.ava_brain_save),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
-                        OutlinedButton(onClick = navigateToModelConfig) {
-                            Text(stringResource(R.string.ava_brain_full_config))
+                        OutlinedButton(
+                            onClick = navigateToModelConfig,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = stringResource(R.string.ava_brain_full_config),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -345,9 +377,9 @@ fun SettingsScreen(
             onHeaderClick = navigateToSpeechServicesSettings
         ) {
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
                     onClick = {
@@ -364,7 +396,7 @@ fun SettingsScreen(
                             ).show()
                         }
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = stringResource(R.string.ava_voice_ru_female_preset),
@@ -372,8 +404,15 @@ fun SettingsScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(onClick = navigateToSpeechServicesSettings) {
-                    Text(stringResource(R.string.ava_voice_full_config))
+                OutlinedButton(
+                    onClick = navigateToSpeechServicesSettings,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.ava_voice_full_config),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -436,9 +475,9 @@ fun SettingsScreen(
             onHeaderClick = navigateToWorkflow
         ) {
             Spacer(modifier = Modifier.height(10.dp))
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Button(
                     onClick = {
@@ -453,7 +492,7 @@ fun SettingsScreen(
                             Toast.makeText(context, "Запись алгоритма запущена", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
                         imageVector = Icons.Default.FiberManualRecord,
@@ -461,10 +500,21 @@ fun SettingsScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (autopilotState.isRecordingMacro) "Остановить и сохранить" else "Запомнить алгоритм")
+                    Text(
+                        text = if (autopilotState.isRecordingMacro) "Остановить и сохранить" else "Запомнить алгоритм",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                OutlinedButton(onClick = navigateToWorkflow) {
-                    Text(stringResource(R.string.ava_macros_open))
+                OutlinedButton(
+                    onClick = navigateToWorkflow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.ava_macros_open),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
             if (recordedMacros.isNotEmpty()) {
@@ -541,6 +591,7 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(20.dp))
+    }
     }
 }
 

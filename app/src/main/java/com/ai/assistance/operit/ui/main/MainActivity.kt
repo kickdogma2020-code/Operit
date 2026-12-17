@@ -758,12 +758,7 @@ class MainActivity : ComponentActivity() {
             }
         )
 
-        // 自动检查更新（仅提示，不自动下载）
-        lifecycleScope.launch {
-            // 延迟几秒，等待应用完全启动
-            delay(3000)
-            checkForUpdates()
-        }
+        // AVA: отключена автопроверка обновлений Operit при запуске (китайский changelog поверх UI).
     }
 
     private fun checkForUpdates() {

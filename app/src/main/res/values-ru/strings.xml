@@ -529,7 +529,7 @@
     <string name="install_termux_failed">Не удалось установить Termux</string>
     <string name="open_termux">Открыть Termux</string>
     <string name="termux_setup_guide">Руководство по настройке Termux</string>
-    <string name="about_title">О программе Operit AI</string>
+    <string name="about_title">О программе AVA</string>
     <string name="about_version">Версия: %1$s</string>
     <string name="about_description">Operit AI — интеллектуальное приложение-ассистент, которое помогает эффективнее использовать устройство и предоставляет анализ интерфейса, беседы в чате и другие возможности.</string>
     <string name="about_developer">Разработчик: &lt;a href=\"https://github.com/AAswordman\"&gt;AAswordman&lt;/a&gt;</string>
@@ -553,7 +553,7 @@
     <string name="network_unavailable">Сеть недоступна. Проверьте настройки сети</string>
     <string name="network_status">Состояние сети: %1$s</string>
     <string name="network_status_label">Состояние сети</string>
-    <string name="config_title">Ассистент Operit AI</string>
+    <string name="config_title">Ассистент AVA</string>
     <string name="config_description">Используйте ключ API DeepSeek или настройте другой сервис моделей</string>
     <string name="config_api_key_label">Ключ API</string>
     <string name="config_api_key_placeholder">Ключ API DeepSeek</string>
@@ -4685,7 +4685,7 @@
     <string name="default_assistant_guide_step4_detail2">• Если устройство поддерживает голосовую активацию, произнесение «Hey Google» или назначенного для устройства слова активации тоже может запустить Operit</string>
     <string name="default_assistant_guide_troubleshooting_title">Возникли проблемы?</string>
     <string name="default_assistant_guide_troubleshooting_content">Если вы не находите Operit в списке, проверьте:\n\n• Приложение установлено и не отключено\n• Выданы необходимые разрешения (микрофон, наложение поверх других окон и т. д.)\n• Попробуйте перезагрузить устройство и настроить всё заново\n\nНекоторые кастомные прошивки ограничивают назначение сторонних приложений ассистентом по умолчанию. В этом случае Operit всё равно можно использовать через плавающее окно внутри приложения.</string>
-    <string name="voice_interaction_service_name">Ассистент Operit AI</string>
+    <string name="voice_interaction_service_name">Ассистент AVA</string>
     <string name="voice_interaction_service_summary">Служба умного голосового ассистента</string>
     <string name="tool_permissions_title">Разрешения для инструментов</string>
     <string name="tool_permissions_description">По умолчанию для всех инструментов действует режим «Спрашивать». Исключения можно добавить ниже.</string>
@@ -4940,7 +4940,7 @@
     <string name="start_with_new_chat_description">Если включено, при каждом запуске приложения открывается новый пустой чат, а предыдущая беседа не восстанавливается.</string>
     <string name="software_identity_title">Обозначение приложения</string>
     <string name="software_identity_description">Изменить обозначение приложения, отображаемое в верхней части боковой панели.</string>
-    <string name="software_identity_option_operit">Operit AI</string>
+    <string name="software_identity_option_operit">AVA</string>
     <string name="software_identity_option_lingshu">Lingshu AI</string>
     <string name="reset_all_display_settings">Сбросить все настройки отображения</string>
     <string name="default_profile_name">Профиль по умолчанию</string>

@@ -650,7 +650,7 @@ private fun SidebarQuickActionCard(
                         },
                 shape = itemShape
         ) {
-                Box(modifier = Modifier.fillMaxWidth().height(76.dp)) {
+                Box(modifier = Modifier.fillMaxWidth().height(84.dp)) {
                         if (selected) {
                                 Box(
                                         modifier = Modifier
@@ -662,21 +662,19 @@ private fun SidebarQuickActionCard(
                                                 .background(accentColor.copy(alpha = 0.7f))
                                 )
                         }
-                        SidebarQuickActionBadge(
-                                text = badgeText,
-                                appearance = appearance,
-                                selected = selected,
-                                modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 6.dp, end = 6.dp)
-                        )
                         Column(
                                 modifier = Modifier
                                         .align(Alignment.Center)
-                                        .padding(horizontal = 4.dp),
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                         ) {
+                                SidebarQuickActionBadge(
+                                        text = badgeText,
+                                        appearance = appearance,
+                                        selected = selected,
+                                        modifier = Modifier.padding(bottom = 4.dp)
+                                )
                                 Icon(
                                         imageVector = icon,
                                         contentDescription = null,
@@ -724,14 +722,17 @@ private fun SidebarQuickActionBadge(
                 Text(
                         text = text,
                         style = MaterialTheme.typography.labelSmall.copy(
-                                letterSpacing = 0.3.sp
+                                fontSize = 9.sp,
+                                letterSpacing = 0.1.sp
                         ),
                         color =
                                 if (selected) appearance.selectedContentColor
-                                else appearance.titleColor.copy(alpha = 0.8f),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                else appearance.titleColor.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                         fontWeight = FontWeight.SemiBold,
-                        textAlign = TextAlign.Center
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                 )
         }
 }
