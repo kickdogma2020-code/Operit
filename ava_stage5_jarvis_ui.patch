@@ -1,0 +1,205 @@
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/main/components/NavigationDrawerAppearance.kt b/app/src/main/java/com/ai/assistance/operit/ui/main/components/NavigationDrawerAppearance.kt
+index 7d3861a..f37c6f7 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/main/components/NavigationDrawerAppearance.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/main/components/NavigationDrawerAppearance.kt
+@@ -39,12 +39,12 @@ fun rememberNavigationDrawerAppearance(): NavigationDrawerAppearance {
+     val waterGlassEnabled = navigationDrawerWaterGlass && isWaterGlassSupported()
+     val buttonLiquidGlassEnabled =
+         navigationDrawerButtonLiquidGlass && isLiquidGlassSupported()
+-    val defaultTitleColor = MaterialTheme.colorScheme.primary
+-    val defaultStatusColor = MaterialTheme.colorScheme.primary
+-    val defaultDividerColor = defaultTitleColor.copy(alpha = 0.42f)
++    val defaultTitleColor = Color(0xFFF6C270)
++    val defaultStatusColor = Color(0xFF4EE2EC)
++    val defaultDividerColor = Color(0xFF25344E)
+     val defaultAppearance =
+         NavigationDrawerAppearance(
+-            containerColor = MaterialTheme.colorScheme.surface,
++            containerColor = Color(0xFF0A1222),
+             titleColor =
+                 if (useCustomNavigationDrawerAccentColor) {
+                     customNavigationDrawerAccentColor?.let(::Color) ?: defaultTitleColor
+@@ -57,10 +57,10 @@ fun rememberNavigationDrawerAppearance(): NavigationDrawerAppearance {
+                 } else {
+                     defaultStatusColor
+                 },
+-            itemColor = MaterialTheme.colorScheme.onSurfaceVariant,
+-            buttonContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+-            selectedContentColor = MaterialTheme.colorScheme.primary,
++            itemColor = Color(0xFFE2E8F0),
++            buttonContainerColor = Color(0xFF132038),
++            selectedContainerColor = Color(0x334EE2EC),
++            selectedContentColor = Color(0xFF4EE2EC),
+             dividerColor =
+                 if (useCustomNavigationDrawerAccentColor) {
+                     customNavigationDrawerAccentColor?.let { Color(it).copy(alpha = 0.42f) }
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
+@@ -53,6 +53,7 @@
+ import androidx.compose.material3.darkColorScheme
+ import androidx.compose.material3.OutlinedButton
+ import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Slider
+ import androidx.compose.material3.Surface
+ import androidx.compose.material3.Switch
+ import androidx.compose.material3.Text
+@@ -62,6 +63,7 @@
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.collectAsState
+ import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableFloatStateOf
+ import androidx.compose.runtime.mutableIntStateOf
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+@@ -162,11 +164,17 @@
+     var workflowCount by remember { mutableIntStateOf(0) }
+     val macroDao = remember { AppDatabase.getDatabase(context).avaMacroDao() }
+     val recordedMacros by macroDao.getAllMacros().collectAsState(initial = emptyList())
++    val learningRuleDao = remember { AppDatabase.getDatabase(context).avaLearningRuleDao() }
++    val learningRules by learningRuleDao.getAllRules().collectAsState(initial = emptyList())
+     val autopilotState by AvaAutopilotStateHolder.state.collectAsState()
+ 
+     val ttsType by speechPrefs.ttsServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_TTS_SERVICE_TYPE)
+     val sttType by speechPrefs.sttServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_STT_SERVICE_TYPE)
+     val autoReadEnabled by apiPrefs.enableAutoReadFlow.collectAsState(initial = ApiPreferences.DEFAULT_ENABLE_AUTO_READ)
++    val savedSpeechRate by speechPrefs.ttsSpeechRateFlow.collectAsState(initial = 1.0f)
++    val savedSpeechPitch by speechPrefs.ttsPitchFlow.collectAsState(initial = 1.0f)
++    var sliderSpeechRate by remember(savedSpeechRate) { mutableFloatStateOf(savedSpeechRate.coerceIn(0.6f, 1.6f)) }
++    var sliderSpeechPitch by remember(savedSpeechPitch) { mutableFloatStateOf(savedSpeechPitch.coerceIn(0.7f, 1.4f)) }
+     val avaPrefs = remember { context.getSharedPreferences("ava_prefs", android.content.Context.MODE_PRIVATE) }
+     var continuousDialogEnabled by remember {
+         mutableStateOf(avaPrefs.getBoolean("continuous_dialog_enabled", false))
+@@ -429,6 +437,44 @@
+                     }
+                 )
+             }
++            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
++                Text(
++                    text = "Скорость речи: ${"%.2f".format(sliderSpeechRate)}x",
++                    style = MaterialTheme.typography.labelSmall,
++                    color = Color(0xFFB6C2D9)
++                )
++                Slider(
++                    value = sliderSpeechRate,
++                    onValueChange = { sliderSpeechRate = it },
++                    valueRange = 0.6f..1.6f,
++                    onValueChangeFinished = {
++                        scope.launch {
++                            speechPrefs.saveTtsSettings(
++                                serviceType = ttsType,
++                                speechRate = sliderSpeechRate
++                            )
++                        }
++                    }
++                )
++                Text(
++                    text = "Тон голоса: ${"%.2f".format(sliderSpeechPitch)}x",
++                    style = MaterialTheme.typography.labelSmall,
++                    color = Color(0xFFB6C2D9)
++                )
++                Slider(
++                    value = sliderSpeechPitch,
++                    onValueChange = { sliderSpeechPitch = it },
++                    valueRange = 0.7f..1.4f,
++                    onValueChangeFinished = {
++                        scope.launch {
++                            speechPrefs.saveTtsSettings(
++                                serviceType = ttsType,
++                                pitch = sliderSpeechPitch
++                            )
++                        }
++                    }
++                )
++            }
+             Column(
+                 modifier = Modifier.fillMaxWidth(),
+                 verticalArrangement = Arrangement.spacedBy(8.dp)
+@@ -515,7 +561,7 @@
+         AvaCoreCard(
+             icon = Icons.Default.AccountTree,
+             title = stringResource(R.string.ava_card_macros_title),
+-            subtitle = stringResource(R.string.ava_macros_count, workflowCount + recordedMacros.size),
++            subtitle = "Сценариев: ${workflowCount + recordedMacros.size} • Правил памяти: ${learningRules.size}",
+             containerColor = cardContainerColor,
+             trailing = {
+                 Icon(
+@@ -590,6 +636,42 @@
+                         }
+                         IconButton(onClick = { scope.launch { macroDao.deleteMacro(macro.id) } }) {
+                             Icon(Icons.Default.Delete, contentDescription = "Удалить")
++                        }
++                    }
++                }
++            }
++            if (learningRules.isNotEmpty()) {
++                Spacer(modifier = Modifier.height(10.dp))
++                Text(
++                    text = "Память исправлений AVA",
++                    style = MaterialTheme.typography.labelMedium,
++                    color = Color(0xFFF6C270),
++                    fontWeight = FontWeight.SemiBold
++                )
++                learningRules.take(4).forEach { rule ->
++                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
++                    Row(
++                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
++                        verticalAlignment = Alignment.CenterVertically
++                    ) {
++                        Column(modifier = Modifier.weight(1f)) {
++                            Text(
++                                text = rule.correctAction,
++                                style = MaterialTheme.typography.bodySmall,
++                                color = Color(0xFFF5F7FA),
++                                maxLines = 2,
++                                overflow = TextOverflow.Ellipsis
++                            )
++                            Text(
++                                text = rule.situation,
++                                style = MaterialTheme.typography.labelSmall,
++                                color = Color(0xFFB6C2D9),
++                                maxLines = 1,
++                                overflow = TextOverflow.Ellipsis
++                            )
++                        }
++                        IconButton(onClick = { scope.launch { learningRuleDao.deleteRule(rule.id) } }) {
++                            Icon(Icons.Default.Delete, contentDescription = "Забыть")
+                         }
+                     }
+                 }
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+@@ -8,6 +8,7 @@
+ import android.speech.RecognitionListener
+ import android.speech.RecognizerIntent
+ import android.speech.SpeechRecognizer
++import android.view.HapticFeedbackConstants
+ import android.widget.Toast
+ import androidx.core.content.ContextCompat
+ import kotlinx.coroutines.delay
+@@ -100,6 +101,7 @@
+ import androidx.compose.ui.graphics.drawscope.Stroke
+ import androidx.compose.ui.graphics.vector.ImageVector
+ import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.LocalView
+ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.text.TextStyle
+@@ -149,6 +151,7 @@
+     onPipClick: (() -> Unit)? = null
+ ) {
+     val context = LocalContext.current
++    val localView = LocalView.current
+     val scope = rememberCoroutineScope()
+     val autopilotState by AvaAutopilotStateHolder.state.collectAsState()
+ 
+@@ -630,6 +633,7 @@
+                 attachedCount = attachedFiles.size,
+                 onAttachClick = { filePickerLauncher.launch(supportedMimeTypes) },
+                 onMicClick = {
++                    localView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                     isTextInputVisible = false
+                     if (autopilotState.isRunning) {
+                         AvaAutopilotStateHolder.requestStop()

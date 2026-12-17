@@ -1,0 +1,261 @@
+diff --git a/app/src/main/java/com/ai/assistance/operit/data/preferences/CharacterCardManager.kt b/app/src/main/java/com/ai/assistance/operit/data/preferences/CharacterCardManager.kt
+index 88383c5..25e61ce 100644
+--- a/app/src/main/java/com/ai/assistance/operit/data/preferences/CharacterCardManager.kt
++++ b/app/src/main/java/com/ai/assistance/operit/data/preferences/CharacterCardManager.kt
+@@ -95,7 +95,7 @@ class CharacterCardManager private constructor(private val context: Context) {
+         // 默认角色卡ID
+         const val DEFAULT_CHARACTER_CARD_ID = "default_character"
+ 
+-        const val DEFAULT_CHARACTER_NAME = "Operit"
++        const val DEFAULT_CHARACTER_NAME = "AVA"
+         
+         @Volatile
+         private var INSTANCE: CharacterCardManager? = null
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/style/bubble/BubbleAiMessageComposable.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/style/bubble/BubbleAiMessageComposable.kt
+index 811cf63..686eff8 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/style/bubble/BubbleAiMessageComposable.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/style/bubble/BubbleAiMessageComposable.kt
+@@ -144,7 +144,7 @@ fun BubbleAiMessageComposable(
+             CircleShape
+         }
+     }
+-    val roleNameText = if (showRoleName && message.roleName.isNotEmpty()) message.roleName else ""
++    val roleNameText = if (showRoleName && message.roleName.isNotEmpty()) (if (message.roleName.equals("Operit", ignoreCase = true)) "AVA" else message.roleName) else ""
+     val metadataText = buildString {
+         if (showModelName && message.modelName.isNotEmpty()) {
+             append(message.modelName)
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/style/cursor/AiMessageComposable.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/style/cursor/AiMessageComposable.kt
+index b21bc3b..7a58314 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/style/cursor/AiMessageComposable.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/style/cursor/AiMessageComposable.kt
+@@ -146,7 +146,7 @@ fun AiMessageComposable(
+             val detailText = buildString {
+                 // 根据用户设置显示角色名称
+                 if (showRoleName && message.roleName.isNotEmpty()) {
+-                    append(message.roleName)
++                    append(if (message.roleName.equals("Operit", ignoreCase = true)) "AVA" else message.roleName)
+                 }
+                 
+                 // 根据用户设置显示模型信息
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/viewmodel/ChatViewModel.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/viewmodel/ChatViewModel.kt
+index c4506c0..c5d0a87 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/viewmodel/ChatViewModel.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/viewmodel/ChatViewModel.kt
+@@ -3001,11 +3001,15 @@ class ChatViewModel(private val context: Context) : ViewModel() {
+     }
+ 
+     fun speakMessage(message: String, interrupt: Boolean) {
++        val previousJob = speechPlaybackJob
+         if (interrupt) {
+-            speechPlaybackJob?.cancel()
++            previousJob?.cancel()
+             logSpeechState("cancelPlaybackJob", "reason=newInterruptingSpeak")
+         }
+         speechPlaybackJob = viewModelScope.launch {
++            if (!interrupt && previousJob != null && previousJob.isActive) {
++                previousJob.join()
++            }
+             try {
+                 cancelSpeechControlsHide("newSpeak")
+                 val currentVoiceService = ensureActiveVoiceService()
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/main/components/AppContent.kt b/app/src/main/java/com/ai/assistance/operit/ui/main/components/AppContent.kt
+index d71f61d..e3ba913 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/main/components/AppContent.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/main/components/AppContent.kt
+@@ -355,7 +355,7 @@ fun AppContent(
+                         when {
+                             toolbarTransparent -> Color.Transparent
+                             useCustomAppBarColor && customAppBarColor != null -> Color(customAppBarColor)
+-                            else -> MaterialTheme.colorScheme.primary
++                            else -> Color(0xFF0B1222)
+                         },
+                         titleContentColor = appBarContentColor,
+                         navigationIconContentColor = appBarContentColor,
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/theme/Theme.kt b/app/src/main/java/com/ai/assistance/operit/ui/theme/Theme.kt
+index bf09098..cfd8b51 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/theme/Theme.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/theme/Theme.kt
+@@ -69,7 +69,21 @@ import io.github.fletchmckee.liquid.liquefiable
+ import io.github.fletchmckee.liquid.rememberLiquidState
+ 
+ private val DarkColorScheme =
+-        darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
++        darkColorScheme(
++                primary = Color(0xFFF6C270),
++                onPrimary = Color(0xFF070C18),
++                secondary = Color(0xFF4EE2EC),
++                onSecondary = Color(0xFF070C18),
++                tertiary = Color(0xFF8B6CEF),
++                background = Color(0xFF070C18),
++                onBackground = Color(0xFFF5F7FA),
++                surface = Color(0xFF0E1729),
++                onSurface = Color(0xFFF5F7FA),
++                surfaceVariant = Color(0xFF16243B),
++                onSurfaceVariant = Color(0xFFB6C2D9),
++                outline = Color(0xFF334766),
++                outlineVariant = Color(0xFF25344E)
++        )
+ 
+ private val LightColorScheme =
+         lightColorScheme(
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/theme/ThemeColorSchemeResolver.kt b/app/src/main/java/com/ai/assistance/operit/ui/theme/ThemeColorSchemeResolver.kt
+index aa183c2..2126394 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/theme/ThemeColorSchemeResolver.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/theme/ThemeColorSchemeResolver.kt
+@@ -16,7 +16,21 @@ import com.ai.assistance.operit.data.preferences.UserPreferencesManager.Companio
+ import com.ai.assistance.operit.data.preferences.UserPreferencesManager.Companion.ON_COLOR_MODE_LIGHT
+ 
+ private val ResolvedDarkColorScheme =
+-    darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
++    darkColorScheme(
++        primary = androidx.compose.ui.graphics.Color(0xFFF6C270),
++        onPrimary = androidx.compose.ui.graphics.Color(0xFF070C18),
++        secondary = androidx.compose.ui.graphics.Color(0xFF4EE2EC),
++        onSecondary = androidx.compose.ui.graphics.Color(0xFF070C18),
++        tertiary = androidx.compose.ui.graphics.Color(0xFF8B6CEF),
++        background = androidx.compose.ui.graphics.Color(0xFF070C18),
++        onBackground = androidx.compose.ui.graphics.Color(0xFFF5F7FA),
++        surface = androidx.compose.ui.graphics.Color(0xFF0E1729),
++        onSurface = androidx.compose.ui.graphics.Color(0xFFF5F7FA),
++        surfaceVariant = androidx.compose.ui.graphics.Color(0xFF16243B),
++        onSurfaceVariant = androidx.compose.ui.graphics.Color(0xFFB6C2D9),
++        outline = androidx.compose.ui.graphics.Color(0xFF334766),
++        outlineVariant = androidx.compose.ui.graphics.Color(0xFF25344E)
++    )
+ 
+ private val ResolvedLightColorScheme =
+     lightColorScheme(
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
+@@ -167,6 +167,10 @@
+     val ttsType by speechPrefs.ttsServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_TTS_SERVICE_TYPE)
+     val sttType by speechPrefs.sttServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_STT_SERVICE_TYPE)
+     val autoReadEnabled by apiPrefs.enableAutoReadFlow.collectAsState(initial = ApiPreferences.DEFAULT_ENABLE_AUTO_READ)
++    val avaPrefs = remember { context.getSharedPreferences("ava_prefs", android.content.Context.MODE_PRIVATE) }
++    var continuousDialogEnabled by remember {
++        mutableStateOf(avaPrefs.getBoolean("continuous_dialog_enabled", false))
++    }
+ 
+     // Live permissions state
+     var accessibilityEnabled by remember { mutableStateOf(false) }
+@@ -363,7 +367,7 @@
+         AvaCoreCard(
+             icon = Icons.Default.GraphicEq,
+             title = stringResource(R.string.ava_card_voice_title),
+-            subtitle = "TTS: ${ttsType.name} • STT: ${sttType.name} (ru-RU)",
++            subtitle = "TTS: ${ttsType.name} • STT: SpeechRecognizer (ru-RU)",
+             containerColor = cardContainerColor,
+             onHeaderClick = navigateToSpeechServicesSettings
+         ) {
+@@ -393,6 +397,35 @@
+                     checked = autoReadEnabled,
+                     onCheckedChange = { enabled ->
+                         scope.launch { apiPrefs.saveEnableAutoRead(enabled) }
++                    }
++                )
++            }
++            Row(
++                modifier = Modifier
++                    .fillMaxWidth()
++                    .padding(bottom = 8.dp),
++                verticalAlignment = Alignment.CenterVertically,
++                horizontalArrangement = Arrangement.SpaceBetween
++            ) {
++                Column(modifier = Modifier.weight(1f)) {
++                    Text(
++                        text = "Продолжать разговор",
++                        style = MaterialTheme.typography.bodyMedium,
++                        color = Color(0xFFF5F7FA),
++                        fontWeight = FontWeight.Medium
++                    )
++                    Text(
++                        text = "Автоматически включать микрофон после ответа AVA",
++                        style = MaterialTheme.typography.labelSmall,
++                        color = Color(0xFFB6C2D9)
++                    )
++                }
++                Spacer(modifier = Modifier.width(8.dp))
++                Switch(
++                    checked = continuousDialogEnabled,
++                    onCheckedChange = { enabled ->
++                        continuousDialogEnabled = enabled
++                        avaPrefs.edit().putBoolean("continuous_dialog_enabled", enabled).apply()
+                     }
+                 )
+             }
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+@@ -298,6 +298,30 @@
+         }
+     }
+ 
++    var wasSpeakingForFollowUp by remember { mutableStateOf(false) }
++    LaunchedEffect(isSpeaking, isLoading, isVoiceListening) {
++        if (isSpeaking) {
++            wasSpeakingForFollowUp = true
++        } else if (wasSpeakingForFollowUp && !isLoading && !isVoiceListening) {
++            wasSpeakingForFollowUp = false
++            val continuous = context
++                .getSharedPreferences("ava_prefs", Context.MODE_PRIVATE)
++                .getBoolean("continuous_dialog_enabled", false)
++            if (continuous && !autopilotState.isRunning) {
++                val hasMic = ContextCompat.checkSelfPermission(
++                    context,
++                    Manifest.permission.RECORD_AUDIO
++                ) == PackageManager.PERMISSION_GRANTED
++                if (hasMic) {
++                    delay(450)
++                    if (!isSpeaking && !isLoading && !isVoiceListening) {
++                        startRussianVoiceInput()
++                    }
++                }
++            }
++        }
++    }
++
+     val statusText =
+         when {
+             autopilotState.isRunning -> stringResource(R.string.ava_mode_autopilot)
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -1306,7 +1306,7 @@
+     <string name="overlay_permission">Разрешение на наложение поверх других окон</string>
+     <string name="battery_optimization">Исключение из оптимизации батареи</string>
+     <string name="location_permission">Разрешение на доступ к местоположению</string>
+-    <string name="operit_terminal">Терминал Operit</string>
++    <string name="operit_terminal">Терминал AVA</string>
+     <string name="permission_level_standard">Стандартные разрешения</string>
+     <string name="permission_level_accessibility">Разрешение специальных возможностей</string>
+     <string name="permission_level_admin">Разрешение администратора устройства</string>
+@@ -4578,7 +4578,7 @@
+     <string name="emoji_preview">Предпросмотр эмодзи</string>
+     <string name="create_group">Создать группу</string>
+     <string name="custom">Свой</string>
+-    <string name="voice_assistant_widget_description">Быстрый запуск голосового ассистента Operit</string>
++    <string name="voice_assistant_widget_description">Быстрый запуск голосового ассистента AVA</string>
+     <string name="voice_assistant_widget_title">Голосовой ассистент</string>
+     <string name="toolpkg_widget_host_label">Свой виджет</string>
+     <string name="toolpkg_widget_host_description">Добавьте его и привяжите к странице виджета, зарегистрированной плагином</string>
+@@ -4657,7 +4657,7 @@
+     <string name="mnn_forward_type">Тип вычислений</string>
+     <string name="mnn_thread_count">Количество потоков</string>
+     <string name="default_assistant_guide_title">Настройка голосового ассистента по умолчанию</string>
+-    <string name="default_assistant_guide_subtitle">Сделайте Operit своим умным ассистентом</string>
++    <string name="default_assistant_guide_subtitle">Сделайте AVA своим умным ассистентом</string>
+     <string name="default_assistant_guide_intro">После назначения Operit ассистентом системы по умолчанию вы сможете быстро запускать голосового ассистента Operit долгим нажатием кнопки Home или голосовой активацией — взаимодействовать с ИИ станет удобнее.</string>
+     <string name="default_assistant_guide_steps_title">Шаги настройки</string>
+     <string name="default_assistant_guide_step1_title">Открыть настройки системы</string>
+@@ -4674,8 +4674,8 @@
+     <string name="default_assistant_guide_step2_detail3">• Голосовая активация: «Hey Google» или назначенное для устройства слово активации (требуется поддержка устройства)</string>
+     <string name="default_assistant_guide_step2_note">Примечание: настройки жестов могут отличаться у разных брендов телефонов. Проверьте доступные параметры в настройках системы</string>
+     <string name="default_assistant_guide_step2_detail_android12">Android 12+: «Настройки» → «Приложения» → «Приложения по умолчанию» → «Приложение-помощник» → «Приложение-помощник по умолчанию»</string>
+-    <string name="default_assistant_guide_step3_title">Выбрать Operit</string>
+-    <string name="default_assistant_guide_step3_desc">Выберите Operit AI в списке приложений-помощников</string>
++    <string name="default_assistant_guide_step3_title">Выбрать AVA</string>
++    <string name="default_assistant_guide_step3_desc">Выберите AVA в списке приложений-помощников</string>
+     <string name="default_assistant_guide_step3_detail1">• Найдите «Operit AI» в списке доступных приложений-помощников</string>
+     <string name="default_assistant_guide_step3_detail2">• Нажмите, чтобы выбрать: система назначит Operit ассистентом по умолчанию</string>
+     <string name="default_assistant_guide_step3_detail3">• Можно поговорить с ассистентом голосом или набрать текст</string>

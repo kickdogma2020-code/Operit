@@ -1,0 +1,119 @@
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+@@ -260,6 +260,7 @@
+         }
+     }
+     var correctionDraft by remember { mutableStateOf("") }
++    var showScenarioFix by remember { mutableStateOf(false) }
+     var attachedFiles by remember { mutableStateOf<List<AvaAttachedFile>>(emptyList()) }
+     val supportedMimeTypes = remember {
+         arrayOf(
+@@ -435,8 +436,8 @@
+             // Свободная центральная зона для контакта «глаза в глаза»
+             Spacer(modifier = Modifier.weight(1f))
+ 
+-            // Карточка обучения после нажатия «Стоп» (Этап 4)
+-            AnimatedVisibility(visible = autopilotState.wasStoppedByUser) {
++            // Карточка обучения после нажатия «Стоп» или «Исправить» (Этап 4)
++            AnimatedVisibility(visible = autopilotState.wasStoppedByUser || showScenarioFix) {
+                 Column {
+                     AvaCorrectionGlassCard(
+                         value = correctionDraft,
+@@ -450,8 +451,14 @@
+                                         situation = autopilotState.lastStoppedContext,
+                                         correctAction = text
+                                     )
++                                    Toast.makeText(
++                                        context,
++                                        "Правило сохранено в память AVA",
++                                        Toast.LENGTH_SHORT
++                                    ).show()
+                                 }
+                                 correctionDraft = ""
++                                showScenarioFix = false
+                                 AvaAutopilotStateHolder.clearStoppedPrompt()
+                             }
+                         }
+@@ -489,11 +496,25 @@
+                         }
+                         Spacer(modifier = Modifier.width(8.dp))
+                         Text(
++                            text = "Исправить",
++                            style = MaterialTheme.typography.labelMedium,
++                            color = AvaGoldGlow,
++                            fontWeight = FontWeight.SemiBold,
++                            modifier = Modifier
++                                .clickable { showScenarioFix = !showScenarioFix }
++                                .padding(horizontal = 6.dp, vertical = 4.dp)
++                        )
++                        Text(
+                             text = "Ок",
+                             style = MaterialTheme.typography.labelMedium,
+                             color = AvaCyanGlow,
+                             fontWeight = FontWeight.SemiBold,
+-                            modifier = Modifier.clickable { AvaAutopilotStateHolder.clearStoppedPrompt() }.padding(horizontal = 8.dp, vertical = 4.dp)
++                            modifier = Modifier
++                                .clickable {
++                                    showScenarioFix = false
++                                    AvaAutopilotStateHolder.clearStoppedPrompt()
++                                }
++                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                         )
+                     }
+                 }
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/main/screens/ScreenRouteRegistry.kt b/app/src/main/java/com/ai/assistance/operit/ui/main/screens/ScreenRouteRegistry.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/main/screens/ScreenRouteRegistry.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/main/screens/ScreenRouteRegistry.kt
+@@ -301,16 +301,6 @@
+                 order = 130
+             ),
+             hostEntryDefinition(
+-                entryId = "toolbox.token_config",
+-                screen = Screen.TokenConfig,
+-                surface = NavigationSurface.TOOLBOX,
+-                launchNavItem = NavItem.TokenConfig,
+-                titleResId = R.string.token_config,
+-                descriptionResId = R.string.tool_token_config_desc,
+-                icon = Icons.Default.Token,
+-                order = 140
+-            ),
+-            hostEntryDefinition(
+                 entryId = "toolbox.process_limit_remover",
+                 screen = Screen.ProcessLimitRemover,
+                 surface = NavigationSurface.TOOLBOX,
+diff --git a/app/src/main/res/values-ru/strings.xml b/app/src/main/res/values-ru/strings.xml
+--- a/app/src/main/res/values-ru/strings.xml
++++ b/app/src/main/res/values-ru/strings.xml
+@@ -353,7 +353,7 @@
+     <string name="rename_avatar_model_title">Переименовать модель</string>
+     <string name="rename_avatar_model_message">Введите новое отображаемое имя модели</string>
+     <string name="avatar_model_name_label">Название модели</string>
+-    <string name="no_models_available">Нет доступных моделей</string>
++    <string name="no_models_available">Активен встроенный видео-аватар AVA (свою модель .glb/.mp4 можно импортировать ниже)</string>
+     <string name="please_select_model">Выберите модель</string>
+     <string name="unsupported_model_type">Неподдерживаемый тип модели: %1$s</string>
+     <string name="avatar_preview_error_log">Ошибка предпросмотра аватара: %1$s</string>
+@@ -531,11 +531,11 @@
+     <string name="termux_setup_guide">Руководство по настройке Termux</string>
+     <string name="about_title">О программе AVA</string>
+     <string name="about_version">Версия: %1$s</string>
+-    <string name="about_description">Operit AI — интеллектуальное приложение-ассистент, которое помогает эффективнее использовать устройство и предоставляет анализ интерфейса, беседы в чате и другие возможности.</string>
++    <string name="about_description">AVA — интеллектуальный голосовой ассистент, который помогает управлять устройством, анализировать экран и выполнять сценарии.</string>
+     <string name="about_developer">Разработчик: &lt;a href=\"https://github.com/AAswordman\"&gt;AAswordman&lt;/a&gt;</string>
+     <string name="about_contact">Связаться с нами: aaswordsman@foxmail.com</string>
+     <string name="about_website">&lt;a href=\"https://github.com/AAswordman/Operit\"&gt;GitHub: https://github.com/AAswordman/Operit&lt;/a&gt;</string>
+-    <string name="about_copyright">© 2025 - 2026 Operit. Все права защищены.</string>
++    <string name="about_copyright">© 2025 - 2026 AVA.</string>
+     <string name="star_on_github">Поставить звезду на GitHub</string>
+     <string name="update_log">Журнал обновлений</string>
+     <string name="app_logo_description">Логотип приложения</string>
+@@ -1985,7 +1985,7 @@
+     <string name="tool_user_agreement">Пользовательское соглашение</string>
+     <string name="tool_user_agreement_desc">Просмотр пользовательского соглашения и политики конфиденциальности приложения</string>
+     <string name="tool_default_assistant_guide">Настройка ассистента по умолчанию</string>
+-    <string name="tool_default_assistant_guide_desc">Назначить голосовое плавающее окно Operit системным ассистентом по умолчанию</string>
++    <string name="tool_default_assistant_guide_desc">Назначить голосовой ассистент AVA системным ассистентом по умолчанию</string>
+     <string name="tool_terminal">Командный терминал</string>
+     <string name="tool_terminal_desc">Мощный терминал командной строки для выполнения системных команд</string>
+     <string name="tool_terminal_auto_config">Автоматическая настройка терминала</string>

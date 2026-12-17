@@ -1,0 +1,129 @@
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+@@ -338,6 +338,11 @@
+         }
+ 
+     val isActive = isVoiceListening || isSpeaking || isLoading || autopilotState.isRunning || autopilotState.isRecordingMacro
++    val isContinuousDialog = remember(isSpeaking, isLoading, isVoiceListening) {
++        context
++            .getSharedPreferences("ava_prefs", Context.MODE_PRIVATE)
++            .getBoolean("continuous_dialog_enabled", false)
++    }
+ 
+     val lastAssistantText =
+         remember(chatHistory) {
+@@ -432,6 +437,7 @@
+             AvaTopStatusHeader(
+                 statusText = statusText,
+                 isActive = isActive,
++                isContinuousDialog = isContinuousDialog,
+                 onSettingsClick = onSettingsClick ?: onSwitchToFullChat,
+                 onPipClick = onPipClick ?: onVoiceButtonClick
+             )
+@@ -499,6 +505,26 @@
+                         }
+                         Spacer(modifier = Modifier.width(8.dp))
+                         Text(
++                            text = "Повторить",
++                            style = MaterialTheme.typography.labelMedium,
++                            color = Color(0xFFE2E8F0),
++                            fontWeight = FontWeight.Medium,
++                            modifier = Modifier
++                                .clickable {
++                                    val replayPrompt = autopilotState.lastStoppedContext.trim()
++                                    if (replayPrompt.isNotEmpty() && !isLoading) {
++                                        showScenarioFix = false
++                                        AvaAutopilotStateHolder.clearStoppedPrompt()
++                                        onUserMessageChange(TextFieldValue(replayPrompt))
++                                        scope.launch {
++                                            delay(80)
++                                            onSendMessage(PromptFunctionType.CHAT)
++                                        }
++                                    }
++                                }
++                                .padding(horizontal = 6.dp, vertical = 4.dp)
++                        )
++                        Text(
+                             text = "Исправить",
+                             style = MaterialTheme.typography.labelMedium,
+                             color = AvaGoldGlow,
+@@ -543,6 +569,48 @@
+             )
+ 
+             Spacer(modifier = Modifier.height(12.dp))
++
++            // Быстрые подсказки в стиле Jarvis (когда ассистент свободен)
++            AnimatedVisibility(visible = !isActive && !isTextInputVisible) {
++                Row(
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .horizontalScroll(rememberScrollState())
++                        .padding(bottom = 8.dp),
++                    horizontalArrangement = Arrangement.spacedBy(8.dp)
++                ) {
++                    listOf(
++                        "Что на экране?",
++                        "Какие планы?",
++                        "Найди в сети",
++                        "Помоги с текстом"
++                    ).forEach { prompt ->
++                        Surface(
++                            shape = RoundedCornerShape(14.dp),
++                            color = Color(0x9911192B),
++                            border = BorderStroke(1.dp, AvaCyanGlow.copy(alpha = 0.28f)),
++                            modifier = Modifier.clickable {
++                                if (!isLoading) {
++                                    localView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
++                                    onUserMessageChange(TextFieldValue(prompt))
++                                    scope.launch {
++                                        delay(80)
++                                        onSendMessage(PromptFunctionType.CHAT)
++                                    }
++                                }
++                            }
++                        ) {
++                            Text(
++                                text = prompt,
++                                color = Color(0xFFE2E8F0),
++                                fontSize = 12.sp,
++                                maxLines = 1,
++                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
++                            )
++                        }
++                    }
++                }
++            }
+ 
+             // Ряд быстрых действий (Pills)
+             Row(
+@@ -664,6 +732,7 @@
+ private fun AvaTopStatusHeader(
+     statusText: String,
+     isActive: Boolean,
++    isContinuousDialog: Boolean,
+     onSettingsClick: () -> Unit,
+     onPipClick: () -> Unit
+ ) {
+@@ -700,6 +769,21 @@
+                     fontSize = 14.sp,
+                     fontWeight = FontWeight.Medium
+                 )
++                if (isContinuousDialog) {
++                    Surface(
++                        shape = RoundedCornerShape(6.dp),
++                        color = AvaCyanGlow.copy(alpha = 0.2f),
++                        border = BorderStroke(1.dp, AvaCyanGlow.copy(alpha = 0.5f))
++                    ) {
++                        Text(
++                            text = "LIVE",
++                            color = AvaCyanGlow,
++                            fontSize = 9.sp,
++                            fontWeight = FontWeight.Bold,
++                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
++                        )
++                    }
++                }
+             }
+         }
+ 
