@@ -141,6 +141,7 @@ fun AIChatScreen(
     val context = LocalContext.current
     val density = LocalDensity.current
     val colorScheme = MaterialTheme.colorScheme
+    val typography = MaterialTheme.typography
     val isCurrentScreen = LocalIsCurrentScreen.current
 // Correctly initialize ViewModel using the viewModel() composable function
 val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(context.applicationContext) }
@@ -959,7 +960,7 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                             mode = FloatingMode.FULLSCREEN,
                             permissionLauncher = requestMicrophonePermissionLauncher,
                             colorScheme = colorScheme,
-                            typography = MaterialTheme.typography
+                            typography = typography
                         )
                     },
                     onSwitchToFullChat = { avaJarvisMode = false }
