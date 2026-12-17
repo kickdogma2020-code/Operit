@@ -54,6 +54,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -87,6 +88,7 @@ import com.ai.assistance.operit.data.model.ApiProviderType
 import com.ai.assistance.operit.data.model.FunctionType
 import com.ai.assistance.operit.data.preferences.FunctionalConfigManager
 import com.ai.assistance.operit.data.preferences.ModelConfigManager
+import com.ai.assistance.operit.data.preferences.ApiPreferences
 import com.ai.assistance.operit.data.preferences.SpeechServicesPreferences
 import com.ai.assistance.operit.data.repository.UIHierarchyManager
 import com.ai.assistance.operit.services.AvaAccessibilityService
@@ -145,6 +147,7 @@ fun SettingsScreen(
     // Managers for the 4 core cards
     val functionalConfigManager = remember { FunctionalConfigManager(context) }
     val modelConfigManager = remember { ModelConfigManager(context) }
+    val apiPrefs = remember { ApiPreferences.getInstance(context) }
     val speechPrefs = remember { SpeechServicesPreferences(context) }
     val workflowRepo = remember { WorkflowRepository(context) }
 
@@ -163,6 +166,7 @@ fun SettingsScreen(
 
     val ttsType by speechPrefs.ttsServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_TTS_SERVICE_TYPE)
     val sttType by speechPrefs.sttServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_STT_SERVICE_TYPE)
+    val autoReadEnabled by apiPrefs.enableAutoReadFlow.collectAsState(initial = ApiPreferences.DEFAULT_ENABLE_AUTO_READ)
 
     // Live permissions state
     var accessibilityEnabled by remember { mutableStateOf(false) }
@@ -310,19 +314,6 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf("gpt-4o", "gemini-2.5-pro", "claude-sonnet-4-5", "deepseek-chat").forEach { preset ->
-                            FilterChip(
-                                selected = modelName == preset,
-                                onClick = { modelName = preset },
-                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -377,6 +368,34 @@ fun SettingsScreen(
             onHeaderClick = navigateToSpeechServicesSettings
         ) {
             Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Озвучивать ответы (Авточтение)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFF5F7FA),
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "AVA сразу проговаривает каждый ответ вслух",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB6C2D9)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = autoReadEnabled,
+                    onCheckedChange = { enabled ->
+                        scope.launch { apiPrefs.saveEnableAutoRead(enabled) }
+                    }
+                )
+            }
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)

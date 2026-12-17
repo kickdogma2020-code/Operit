@@ -191,8 +191,15 @@ jobs:
 
       - name: Build bundled ToolPkg packages
         run: |
+          mkdir -p /tmp/ava_ru_packages_backup
+          cp -f app/src/main/assets/packages/*.js /tmp/ava_ru_packages_backup/ || true
           npm run build:examples:github
           python3 tools/example_packages/sync_example_packages.py --no-hot-reload
+          # Восстанавливаем русские переводы скриптов из ветки ru-localization
+          for f in /tmp/ava_ru_packages_backup/*.js; do
+            [ -f "$f" ] && cp -f "$f" app/src/main/assets/packages/
+          done
+          rm -rf /tmp/ava_ru_packages_backup
 
       - name: Configure Android SDK
         shell: bash

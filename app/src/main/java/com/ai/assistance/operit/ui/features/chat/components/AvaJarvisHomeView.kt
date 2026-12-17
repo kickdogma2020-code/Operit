@@ -436,6 +436,45 @@ fun AvaJarvisHomeView(
                 }
             }
 
+            // Компактная карточка статуса последнего сценария (в стиле Jarvis)
+            AnimatedVisibility(visible = autopilotState.lastStoppedContext.isNotBlank() && !autopilotState.isRunning && !autopilotState.wasStoppedByUser) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xCC0E1A2E),
+                    border = BorderStroke(1.dp, AvaCyanGlow.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Последний сценарий",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AvaGoldGlow,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = autopilotState.statusText.ifBlank { autopilotState.lastStoppedContext },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFE2E8F0),
+                                maxLines = 2
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Ок",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AvaCyanGlow,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clickable { AvaAutopilotStateHolder.clearStoppedPrompt() }.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
             // Плавающая стеклянная карточка диалога / статуса шага
             AvaGlassDialogCard(
                 hint = cardHint,
