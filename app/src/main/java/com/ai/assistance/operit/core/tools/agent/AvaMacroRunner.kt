@@ -24,7 +24,7 @@ object AvaMacroRunner {
         val normalizedQuery = normalizePhrase(commandText)
         if (normalizedQuery.isBlank()) return null
 
-        val macros = AppDatabase.getInstance(context).avaMacroDao().getAllMacrosOnce()
+        val macros = AppDatabase.getDatabase(context).avaMacroDao().getAllMacrosOnce()
         if (macros.isEmpty()) return null
 
         // 1. Exact or substring match on trigger or name
@@ -94,7 +94,7 @@ object AvaMacroRunner {
         }
 
         AvaAutopilotStateHolder.start("Алгоритм: ${macro.name}")
-        AppDatabase.getInstance(context).avaMacroDao().incrementUsage(macro.id)
+        AppDatabase.getDatabase(context).avaMacroDao().incrementUsage(macro.id)
 
         return try {
             for ((index, step) in steps.withIndex()) {

@@ -187,7 +187,7 @@ object AvaMacroRecorder {
                 voiceTrigger = cleanTrigger,
                 stepsJson = serializeSteps(steps)
             )
-        AppDatabase.getInstance(context).avaMacroDao().upsertMacro(entity)
+        AppDatabase.getDatabase(context).avaMacroDao().upsertMacro(entity)
         AvaAutopilotStateHolder.updateStep(steps.size, "Алгоритм «$cleanName» сохранён")
         return entity
     }

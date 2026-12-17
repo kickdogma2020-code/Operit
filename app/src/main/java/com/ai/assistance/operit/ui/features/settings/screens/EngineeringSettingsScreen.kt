@@ -305,7 +305,7 @@ fun EngineeringSettingsScreen(
                     onClick = {
                         showClearCookieConfirm = false
                         scope.launch {
-                            CookiePrivacyManager.clearAllCookies(context)
+                            CookiePrivacyManager.clearAllCookies()
                             Toast.makeText(
                                 context,
                                 context.getString(R.string.clear_webview_cookies_success),

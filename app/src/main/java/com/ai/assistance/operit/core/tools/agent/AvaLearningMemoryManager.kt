@@ -19,7 +19,7 @@ object AvaLearningMemoryManager {
         val cleanAction = correctAction.trim().take(240)
         if (cleanSituation.isEmpty() || cleanAction.isEmpty()) return null
 
-        val dao = AppDatabase.getInstance(context).avaLearningRuleDao()
+        val dao = AppDatabase.getDatabase(context).avaLearningRuleDao()
         val existing = dao.getTopRules(50).firstOrNull {
             it.situation.equals(cleanSituation, ignoreCase = true) &&
                 it.correctAction.equals(cleanAction, ignoreCase = true)
@@ -66,7 +66,7 @@ object AvaLearningMemoryManager {
         maxRules: Int = 6,
         maxMacros: Int = 8
     ): String {
-        val db = AppDatabase.getInstance(context)
+        val db = AppDatabase.getDatabase(context)
         val allRules = runCatching { db.avaLearningRuleDao().getTopRules(40) }.getOrDefault(emptyList())
         val allMacros = runCatching { db.avaMacroDao().getAllMacrosOnce() }.getOrDefault(emptyList())
 

@@ -1094,6 +1094,7 @@ private fun AvatarEmotion.toDisplayName(): String {
     return when (this) {
         AvatarEmotion.IDLE -> stringResource(R.string.avatar_emotion_idle)
         AvatarEmotion.LISTENING -> stringResource(R.string.avatar_emotion_listening)
+        AvatarEmotion.SPEAKING -> stringResource(R.string.avatar_emotion_speaking)
         AvatarEmotion.THINKING -> stringResource(R.string.avatar_emotion_thinking)
         AvatarEmotion.HAPPY -> stringResource(R.string.avatar_emotion_happy)
         AvatarEmotion.SAD -> stringResource(R.string.avatar_emotion_sad)

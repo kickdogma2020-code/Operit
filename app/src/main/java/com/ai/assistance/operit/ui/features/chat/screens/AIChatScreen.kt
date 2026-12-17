@@ -1,5 +1,9 @@
 package com.ai.assistance.operit.ui.features.chat.screens
 
+import com.ai.assistance.operit.core.tools.agent.AvaAutopilotEngine
+import com.ai.assistance.operit.core.tools.agent.AvaAutopilotStateHolder
+import com.ai.assistance.operit.core.tools.agent.AvaMacroRunner
+import com.ai.assistance.operit.ui.floating.FloatingMode
 import android.content.ClipboardManager
 import android.os.Build
 import android.provider.Settings
@@ -955,7 +959,7 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                             mode = FloatingMode.FULLSCREEN,
                             permissionLauncher = requestMicrophonePermissionLauncher,
                             colorScheme = colorScheme,
-                            typography = typography
+                            typography = MaterialTheme.typography
                         )
                     },
                     onSwitchToFullChat = { avaJarvisMode = false }

@@ -97,6 +97,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
 import com.ai.assistance.operit.ui.theme.LocalThemePreferenceSnapshot
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private val SettingsScreenScrollPosition = mutableStateOf(0)
@@ -154,7 +155,7 @@ fun SettingsScreen(
     var brainExpanded by remember { mutableStateOf(false) }
 
     var workflowCount by remember { mutableIntStateOf(0) }
-    val macroDao = remember { AppDatabase.getInstance(context).avaMacroDao() }
+    val macroDao = remember { AppDatabase.getDatabase(context).avaMacroDao() }
     val recordedMacros by macroDao.getAllMacros().collectAsState(initial = emptyList())
     val autopilotState by AvaAutopilotStateHolder.state.collectAsState()
 
@@ -162,7 +163,7 @@ fun SettingsScreen(
     val sttType by speechPrefs.sttServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_STT_SERVICE_TYPE)
 
     // Live permissions state
-    var accessibilityEnabled by remember { mutableStateOf(UIHierarchyManager.isAccessibilityServiceEnabled(context)) }
+    var accessibilityEnabled by remember { mutableStateOf(false) }
     var overlayEnabled by remember {
         mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context))
     }
@@ -181,7 +182,7 @@ fun SettingsScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                accessibilityEnabled = UIHierarchyManager.isAccessibilityServiceEnabled(context)
+                scope.launch { accessibilityEnabled = UIHierarchyManager.isAccessibilityServiceEnabled(context) }
                 overlayEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
                 micEnabled =
                     ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -193,6 +194,7 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) {
+        accessibilityEnabled = UIHierarchyManager.isAccessibilityServiceEnabled(context)
         val cfgId = functionalConfigManager.getConfigIdForFunction(FunctionType.CHAT)
         activeConfigId = cfgId
         modelConfigManager.getModelConfig(cfgId)?.let { cfg ->
@@ -350,8 +352,11 @@ fun SettingsScreen(
                 OutlinedButton(
                     onClick = {
                         scope.launch {
-                            val currentHttp = speechPrefs.getTtsHttpConfigSnapshot()
-                            speechPrefs.saveTtsHttpConfig(currentHttp.copy(localeTag = "ru-RU"))
+                            val currentHttp = speechPrefs.ttsHttpConfigFlow.first()
+                            speechPrefs.saveTtsSettings(
+                                serviceType = ttsType,
+                                httpConfig = currentHttp.copy(localeTag = "ru-RU")
+                            )
                             Toast.makeText(
                                 context,
                                 context.getString(R.string.ava_voice_ru_female_applied),
