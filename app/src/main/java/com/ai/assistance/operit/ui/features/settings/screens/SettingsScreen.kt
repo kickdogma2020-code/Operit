@@ -97,6 +97,7 @@ import com.ai.assistance.operit.data.db.AppDatabase
 import com.ai.assistance.operit.core.tools.agent.AvaAutopilotStateHolder
 import com.ai.assistance.operit.core.tools.agent.AvaMacroRecorder
 import com.ai.assistance.operit.core.tools.agent.AvaMacroRunner
+import com.ai.assistance.operit.macroexplorer.MacroExplorerDialog
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
@@ -158,6 +159,7 @@ fun SettingsScreen(
     var providerType by remember { mutableStateOf(ApiProviderType.OPENAI_GENERIC) }
     var showApiKey by remember { mutableStateOf(false) }
     var brainExpanded by remember { mutableStateOf(false) }
+    var showMacroExplorerDialog by remember { mutableStateOf(false) }
 
     var workflowCount by remember { mutableIntStateOf(0) }
     val macroDao = remember { AppDatabase.getDatabase(context).avaMacroDao() }
@@ -526,6 +528,16 @@ fun SettingsScreen(
                     )
                 }
                 OutlinedButton(
+                    onClick = { showMacroExplorerDialog = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Сканер и макросы (Macro Explorer)",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
                     onClick = navigateToWorkflow,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -610,6 +622,9 @@ fun SettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(20.dp))
+    }
+    if (showMacroExplorerDialog) {
+        MacroExplorerDialog(onDismiss = { showMacroExplorerDialog = false })
     }
     }
 }

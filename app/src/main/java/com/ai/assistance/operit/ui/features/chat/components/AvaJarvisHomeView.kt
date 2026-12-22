@@ -119,6 +119,9 @@ import com.ai.assistance.operit.core.tools.agent.AvaLearningMemoryManager
 import com.ai.assistance.operit.core.tools.agent.AvaMacroRecorder
 import com.ai.assistance.operit.data.model.ChatMessage
 import com.ai.assistance.operit.data.model.PromptFunctionType
+import com.ai.assistance.operit.macroexplorer.MacroExplorerStore
+import com.ai.assistance.operit.macroexplorer.MacroOverlayController
+import com.ai.assistance.operit.macroexplorer.MacroStepRunner
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
@@ -233,10 +236,17 @@ fun AvaJarvisHomeView(
                     .orEmpty()
                 liveTranscript = ""
                 if (spoken.isNotEmpty()) {
-                    onUserMessageChange(TextFieldValue(spoken))
                     scope.launch {
-                        delay(80)
-                        onSendMessage(PromptFunctionType.CHAT)
+                        val matchedMacro = MacroExplorerStore.findByVoiceTrigger(context, spoken)
+                        if (matchedMacro != null) {
+                            val runner = MacroStepRunner(context, MacroOverlayController(context))
+                            val res = runner.run(matchedMacro.title, matchedMacro.stepsJson)
+                            Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                        } else {
+                            onUserMessageChange(TextFieldValue(spoken))
+                            delay(80)
+                            onSendMessage(PromptFunctionType.CHAT)
+                        }
                     }
                 }
             }
@@ -355,23 +365,17 @@ fun AvaJarvisHomeView(
                     )
                 )
     ) {
-        // 1. Полноэкранный слой аватара (Edge-to-Edge, существующий ExoPlayer2 Mp4Renderer)
-        if (!avatarLoadFailed) {
-            Mp4Renderer(
-                modifier = Modifier.fillMaxSize(),
-                model = avaModel,
-                controller = avaController,
-                onError = { avatarLoadFailed = true }
+        // 1. Лёгкая анимированная сфера Jarvis (вместо MP4/3D-аватара)
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            AvaJarvisCoreOrb(
+                isActive = isActive,
+                isSpeaking = isSpeaking,
+                isListening = isVoiceListening,
+                modifier = Modifier.size(230.dp)
             )
-        } else {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Rounded.GraphicEq,
-                    contentDescription = null,
-                    tint = AvaCyanGlow.copy(alpha = 0.6f),
-                    modifier = Modifier.size(96.dp)
-                )
-            }
         }
 
         // Мягкая виньетка сверху и снизу для читаемости стеклянных виджетов
@@ -1183,5 +1187,86 @@ private fun AvaAttachedFilesStrip(
                 }
             }
         }
+    }
+}
+
+
+@Composable
+private fun AvaJarvisCoreOrb(
+    isActive: Boolean,
+    isSpeaking: Boolean,
+    isListening: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "jarvisOrb")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isActive) 4500 else 11000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "jarvisOrbAngle"
+    )
+    val pulse by transition.animateFloat(
+        initialValue = 0.90f,
+        targetValue = if (isSpeaking || isListening) 1.12f else 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isActive) 900 else 2200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "jarvisOrbPulse"
+    )
+
+    val coreColor = when {
+        isListening -> AvaGoldGlow
+        isSpeaking -> AvaCyanGlow
+        isActive -> AvaPurpleAccent
+        else -> AvaCyanGlow.copy(alpha = 0.72f)
+    }
+
+    Canvas(modifier = modifier) {
+        val r = (size.minDimension / 2f) * pulse
+        val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(coreColor.copy(alpha = 0.36f), coreColor.copy(alpha = 0.08f), Color.Transparent),
+                center = center,
+                radius = r * 1.15f
+            ),
+            radius = r * 1.15f,
+            center = center
+        )
+
+        drawArc(
+            color = AvaCyanGlow.copy(alpha = if (isActive) 0.85f else 0.45f),
+            startAngle = angle,
+            sweepAngle = 220f,
+            useCenter = false,
+            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round),
+            topLeft = androidx.compose.ui.geometry.Offset(center.x - r * 0.78f, center.y - r * 0.78f),
+            size = androidx.compose.ui.geometry.Size(r * 1.56f, r * 1.56f)
+        )
+
+        drawArc(
+            color = AvaGoldGlow.copy(alpha = if (isActive) 0.9f else 0.5f),
+            startAngle = -angle * 1.25f,
+            sweepAngle = 150f,
+            useCenter = false,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+            topLeft = androidx.compose.ui.geometry.Offset(center.x - r * 0.58f, center.y - r * 0.58f),
+            size = androidx.compose.ui.geometry.Size(r * 1.16f, r * 1.16f)
+        )
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White.copy(alpha = 0.85f), coreColor, Color(0xFF0A1426)),
+                center = center,
+                radius = r * 0.34f
+            ),
+            radius = r * 0.34f,
+            center = center
+        )
     }
 }

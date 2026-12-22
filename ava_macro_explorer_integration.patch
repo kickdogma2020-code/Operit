@@ -1,0 +1,2174 @@
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroAppScanner.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroAppScanner.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroAppScanner.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroAppScanner.kt	2026-12-22 08:52:11.399207691 +0000
+@@ -0,0 +1,151 @@
++package com.ai.assistance.operit.macroexplorer
++
++import android.content.Context
++import android.content.Intent
++import android.content.pm.PackageManager
++import android.content.res.XmlResourceParser
++import android.os.Build
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import org.xmlpull.v1.XmlPullParser
++
++class MacroAppScanner(private val context: Context) {
++    private val pm: PackageManager = context.packageManager
++    private val ownPkg: String = context.packageName
++
++    suspend fun scanInstalledApps(): List<ScannedAppRecord> = withContext(Dispatchers.IO) {
++        val now = System.currentTimeMillis()
++        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
++        val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
++            pm.queryIntentActivities(launchIntent, PackageManager.ResolveInfoFlags.of(0L))
++        } else {
++            @Suppress("DEPRECATION")
++            pm.queryIntentActivities(launchIntent, 0)
++        }
++
++        val unique = linkedMapOf<String, String>()
++        for (info in infos) {
++            val pkg = info.activityInfo?.packageName ?: continue
++            if (pkg == ownPkg || pkg in unique) continue
++            val label = runCatching { info.loadLabel(pm).toString().trim() }.getOrDefault("")
++            unique[pkg] = label.ifBlank { pkg }
++        }
++
++        unique.entries.map { (pkg, label) ->
++            val links = extractDeepLinksFromManifest(pkg)
++            ScannedAppRecord(
++                packageName = pkg,
++                appName = label,
++                isExcluded = false,
++                deepLinks = links,
++                lastScannedAt = now
++            )
++        }.sortedBy { it.appName.lowercase() }
++    }
++
++    private fun extractDeepLinksFromManifest(packageName: String): List<MacroDeepLinkInfo> {
++        val found = linkedMapOf<String, MacroDeepLinkInfo>()
++        val targetContext = runCatching { context.createPackageContext(packageName, 0) }.getOrNull()
++            ?: return emptyList()
++        var parser: XmlResourceParser? = null
++        try {
++            parser = targetContext.assets.openXmlResourceParser("AndroidManifest.xml")
++            var event = parser.eventType
++            var inActivity = false
++            var inFilter = false
++            var currentActivity = ""
++            var hasView = false
++            var hasBrowsable = false
++            val schemes = mutableListOf<String>()
++            val hosts = mutableListOf<String>()
++            val paths = mutableListOf<String>()
++
++            while (event != XmlPullParser.END_DOCUMENT) {
++                when (event) {
++                    XmlPullParser.START_TAG -> when (parser.name) {
++                        "activity", "activity-alias" -> {
++                            inActivity = true
++                            val raw = parser.getAndroidAttr("name").orEmpty()
++                            currentActivity = when {
++                                raw.startsWith(".") -> packageName + raw
++                                !raw.contains(".") && raw.isNotEmpty() -> "$packageName.$raw"
++                                else -> raw
++                            }
++                        }
++                        "intent-filter" -> if (inActivity) {
++                            inFilter = true
++                            hasView = false
++                            hasBrowsable = false
++                            schemes.clear()
++                            hosts.clear()
++                            paths.clear()
++                        }
++                        "action" -> if (inFilter && parser.getAndroidAttr("name") == Intent.ACTION_VIEW) {
++                            hasView = true
++                        }
++                        "category" -> if (inFilter && parser.getAndroidAttr("name") == Intent.CATEGORY_BROWSABLE) {
++                            hasBrowsable = true
++                        }
++                        "data" -> if (inFilter) {
++                            parser.getAndroidAttr("scheme")?.trim()?.takeIf { it.isNotEmpty() }?.let { schemes.add(it) }
++                            parser.getAndroidAttr("host")?.trim()?.takeIf { it.isNotEmpty() }?.let { hosts.add(it) }
++                            val path = parser.getAndroidAttr("path")
++                                ?: parser.getAndroidAttr("pathPrefix")
++                                ?: parser.getAndroidAttr("pathPattern")
++                            path?.trim()?.takeIf { it.isNotEmpty() }?.let { paths.add(it) }
++                        }
++                    }
++                    XmlPullParser.END_TAG -> when (parser.name) {
++                        "intent-filter" -> {
++                            if (inFilter && hasView && hasBrowsable && schemes.isNotEmpty()) {
++                                for (s in schemes.distinct()) {
++                                    if (hosts.isEmpty()) {
++                                        val info = MacroDeepLinkInfo(s, "", "", currentActivity)
++                                        found.putIfAbsent("$s||", info)
++                                    } else {
++                                        for (h in hosts.distinct()) {
++                                            if (paths.isEmpty()) {
++                                                val info = MacroDeepLinkInfo(s, h, "", currentActivity)
++                                                found.putIfAbsent("$s|$h|", info)
++                                            } else {
++                                                for (p in paths.distinct()) {
++                                                    val info = MacroDeepLinkInfo(s, h, p, currentActivity)
++                                                    found.putIfAbsent("$s|$h|$p", info)
++                                                }
++                                            }
++                                        }
++                                    }
++                                }
++                            }
++                            inFilter = false
++                        }
++                        "activity", "activity-alias" -> {
++                            inActivity = false
++                            currentActivity = ""
++                        }
++                    }
++                }
++                event = parser.next()
++            }
++        } catch (_: Throwable) {
++            // Skip unreadable/protected APKs
++        } finally {
++            runCatching { parser?.close() }
++        }
++        return found.values.toList()
++    }
++
++    private fun XmlResourceParser.getAndroidAttr(name: String): String? {
++        for (i in 0 until attributeCount) {
++            val ns = getAttributeNamespace(i)
++            if (getAttributeName(i) == name && (ns == ANDROID_NS || ns.isEmpty())) {
++                return getAttributeValue(i)
++            }
++        }
++        return null
++    }
++
++    companion object {
++        private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
++    }
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerDialog.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerDialog.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerDialog.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerDialog.kt	2026-12-22 08:52:11.399207691 +0000
+@@ -0,0 +1,354 @@
++package com.ai.assistance.operit.macroexplorer
++
++import android.widget.Toast
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.Arrangement
++import androidx.compose.foundation.layout.Box
++import androidx.compose.foundation.layout.Column
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.Spacer
++import androidx.compose.foundation.layout.fillMaxHeight
++import androidx.compose.foundation.layout.fillMaxWidth
++import androidx.compose.foundation.layout.height
++import androidx.compose.foundation.layout.padding
++import androidx.compose.foundation.layout.size
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.Close
++import androidx.compose.material.icons.filled.Delete
++import androidx.compose.material.icons.filled.PlayArrow
++import androidx.compose.material.icons.filled.Search
++import androidx.compose.material3.Button
++import androidx.compose.material3.ButtonDefaults
++import androidx.compose.material3.CircularProgressIndicator
++import androidx.compose.material3.Icon
++import androidx.compose.material3.IconButton
++import androidx.compose.material3.MaterialTheme
++import androidx.compose.material3.OutlinedButton
++import androidx.compose.material3.OutlinedTextField
++import androidx.compose.material3.Surface
++import androidx.compose.material3.Switch
++import androidx.compose.material3.Tab
++import androidx.compose.material3.TabRow
++import androidx.compose.material3.Text
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.LaunchedEffect
++import androidx.compose.runtime.collectAsState
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableIntStateOf
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.text.style.TextOverflow
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.compose.ui.window.Dialog
++import androidx.compose.ui.window.DialogProperties
++import kotlinx.coroutines.launch
++
++private val MxBg = Color(0xFF070C18)
++private val MxCard = Color(0xCC11192B)
++private val MxCyan = Color(0xFF4EE2EC)
++private val MxGold = Color(0xFFF6C270)
++
++@Composable
++fun MacroExplorerDialog(onDismiss: () -> Unit) {
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    val apps by MacroExplorerStore.apps.collectAsState()
++    val macros by MacroExplorerStore.macros.collectAsState()
++
++    val scanner = remember { MacroAppScanner(context) }
++    val overlay = remember { MacroOverlayController(context) }
++    val crawler = remember { MacroSafeCrawler(context, overlay) }
++    val runner = remember { MacroStepRunner(context, overlay) }
++
++    var selectedTab by remember { mutableIntStateOf(0) }
++    var search by remember { mutableStateOf("") }
++    var isScanning by remember { mutableStateOf(false) }
++    var isCrawling by remember { mutableStateOf(false) }
++
++    LaunchedEffect(Unit) {
++        MacroExplorerStore.ensureLoaded(context)
++    }
++
++    Dialog(
++        onDismissRequest = onDismiss,
++        properties = DialogProperties(usePlatformDefaultWidth = false)
++    ) {
++        Surface(
++            modifier = Modifier
++                .fillMaxWidth(0.95f)
++                .fillMaxHeight(0.86f),
++            shape = RoundedCornerShape(24.dp),
++            color = MxBg,
++            border = BorderStroke(1.dp, Brush.horizontalGradient(listOf(MxGold.copy(0.6f), MxCyan.copy(0.6f))))
++        ) {
++            Column(modifier = Modifier.padding(16.dp)) {
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    verticalAlignment = Alignment.CenterVertically,
++                    horizontalArrangement = Arrangement.SpaceBetween
++                ) {
++                    Column {
++                        Text(
++                            text = "Сканер и макросы",
++                            style = MaterialTheme.typography.titleLarge,
++                            color = Color(0xFFF5F7FA),
++                            fontWeight = FontWeight.Bold
++                        )
++                        Text(
++                            text = "Macro Explorer внутри AVA",
++                            style = MaterialTheme.typography.labelSmall,
++                            color = MxCyan
++                        )
++                    }
++                    IconButton(onClick = onDismiss) {
++                        Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = Color(0xFFB6C2D9))
++                    }
++                }
++
++                Spacer(Modifier.height(8.dp))
++
++                TabRow(
++                    selectedTabIndex = selectedTab,
++                    containerColor = Color.Transparent,
++                    contentColor = MxGold
++                ) {
++                    Tab(
++                        selected = selectedTab == 0,
++                        onClick = { selectedTab = 0 },
++                        text = { Text("Приложения (${apps.size})", maxLines = 1) }
++                    )
++                    Tab(
++                        selected = selectedTab == 1,
++                        onClick = { selectedTab = 1 },
++                        text = { Text("Макросы (${macros.size})", maxLines = 1) }
++                    )
++                }
++
++                Spacer(Modifier.height(10.dp))
++
++                if (selectedTab == 0) {
++                    Row(
++                        modifier = Modifier.fillMaxWidth(),
++                        verticalAlignment = Alignment.CenterVertically,
++                        horizontalArrangement = Arrangement.spacedBy(8.dp)
++                    ) {
++                        OutlinedTextField(
++                            value = search,
++                            onValueChange = { search = it },
++                            placeholder = { Text("Поиск приложения…", fontSize = 13.sp) },
++                            leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
++                            singleLine = true,
++                            modifier = Modifier.weight(1f)
++                        )
++                        Button(
++                            enabled = !isScanning,
++                            onClick = {
++                                scope.launch {
++                                    isScanning = true
++                                    val found = scanner.scanInstalledApps()
++                                    MacroExplorerStore.replaceAppsPreserveExclusion(context, found)
++                                    isScanning = false
++                                    Toast.makeText(context, "Найдено приложений: ${found.size}", Toast.LENGTH_SHORT).show()
++                                }
++                            },
++                            colors = ButtonDefaults.buttonColors(containerColor = MxGold, contentColor = MxBg)
++                        ) {
++                            if (isScanning) {
++                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MxBg)
++                            } else {
++                                Text("Скан", fontWeight = FontWeight.Bold)
++                            }
++                        }
++                    }
++
++                    Spacer(Modifier.height(10.dp))
++
++                    val filtered = remember(apps, search) {
++                        val q = search.trim().lowercase()
++                        if (q.isEmpty()) apps else apps.filter {
++                            it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
++                        }
++                    }
++
++                    LazyColumn(
++                        verticalArrangement = Arrangement.spacedBy(8.dp),
++                        modifier = Modifier.weight(1f)
++                    ) {
++                        items(filtered, key = { it.packageName }) { app ->
++                            Surface(
++                                shape = RoundedCornerShape(16.dp),
++                                color = MxCard,
++                                border = BorderStroke(1.dp, Color(0xFF25344E))
++                            ) {
++                                Column(modifier = Modifier.padding(12.dp)) {
++                                    Row(
++                                        modifier = Modifier.fillMaxWidth(),
++                                        verticalAlignment = Alignment.CenterVertically
++                                    ) {
++                                        Column(modifier = Modifier.weight(1f)) {
++                                            Text(
++                                                text = app.appName,
++                                                color = Color(0xFFF5F7FA),
++                                                fontWeight = FontWeight.SemiBold,
++                                                maxLines = 1,
++                                                overflow = TextOverflow.Ellipsis
++                                            )
++                                            Text(
++                                                text = app.packageName,
++                                                color = Color(0xFF94A3B8),
++                                                fontSize = 11.sp,
++                                                maxLines = 1,
++                                                overflow = TextOverflow.Ellipsis
++                                            )
++                                            val nodesCount = MacroExplorerStore.countNodesFor(app.packageName)
++                                            val edgesCount = MacroExplorerStore.countEdgesFor(app.packageName)
++                                            Text(
++                                                text = "Deep links: ${app.deepLinks.size} · Граф: ${nodesCount} экр. / ${edgesCount} пер.",
++                                                color = MxCyan,
++                                                fontSize = 11.sp
++                                            )
++                                        }
++                                        Switch(
++                                            checked = !app.isExcluded,
++                                            onCheckedChange = { enabled ->
++                                                scope.launch {
++                                                    MacroExplorerStore.setAppExcluded(context, app.packageName, !enabled)
++                                                }
++                                            }
++                                        )
++                                    }
++                                    Spacer(Modifier.height(6.dp))
++                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                                        OutlinedButton(
++                                            enabled = !app.isExcluded && !isCrawling,
++                                            onClick = {
++                                                scope.launch {
++                                                    isCrawling = true
++                                                    val res = crawler.crawl(app.packageName, app.appName)
++                                                    isCrawling = false
++                                                    Toast.makeText(
++                                                        context,
++                                                        "${res.stopReason}: +${res.newScreensSaved} экр., +${res.newEdgesSaved} пер.",
++                                                        Toast.LENGTH_LONG
++                                                    ).show()
++                                                }
++                                            },
++                                            modifier = Modifier.weight(1f)
++                                        ) {
++                                            Text("Изучить UI", maxLines = 1, fontSize = 12.sp)
++                                        }
++                                        OutlinedButton(
++                                            onClick = {
++                                                scope.launch {
++                                                    val sample = SavedMacroRecord(
++                                                        id = 0L,
++                                                        title = "Открыть ${app.appName}",
++                                                        voiceTrigger = "открой ${app.appName.lowercase()}",
++                                                        targetPackage = app.packageName,
++                                                        stepsJson = MacroStepJson.encode(
++                                                            MacroStepJson.sampleFor(app.packageName)
++                                                        )
++                                                    )
++                                                    MacroExplorerStore.saveMacro(context, sample)
++                                                    selectedTab = 1
++                                                    Toast.makeText(context, "Шаблон макроса добавлен", Toast.LENGTH_SHORT).show()
++                                                }
++                                            },
++                                            modifier = Modifier.weight(1f)
++                                        ) {
++                                            Text("+ Макрос", maxLines = 1, fontSize = 12.sp)
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                } else {
++                    if (macros.isEmpty()) {
++                        Box(
++                            modifier = Modifier.weight(1f).fillMaxWidth(),
++                            contentAlignment = Alignment.Center
++                        ) {
++                            Text(
++                                text = "Пока нет сохранённых макросов.
++Нажмите «+ Макрос» на вкладке «Приложения».",
++                                color = Color(0xFF94A3B8),
++                                fontSize = 13.sp
++                            )
++                        }
++                    } else {
++                        LazyColumn(
++                            verticalArrangement = Arrangement.spacedBy(8.dp),
++                            modifier = Modifier.weight(1f)
++                        ) {
++                            items(macros, key = { it.id }) { m ->
++                                Surface(
++                                    shape = RoundedCornerShape(16.dp),
++                                    color = MxCard,
++                                    border = BorderStroke(1.dp, Color(0xFF25344E))
++                                ) {
++                                    Row(
++                                        modifier = Modifier.fillMaxWidth().padding(12.dp),
++                                        verticalAlignment = Alignment.CenterVertically
++                                    ) {
++                                        Column(modifier = Modifier.weight(1f)) {
++                                            Text(
++                                                text = m.title,
++                                                color = Color(0xFFF5F7FA),
++                                                fontWeight = FontWeight.SemiBold,
++                                                maxLines = 1,
++                                                overflow = TextOverflow.Ellipsis
++                                            )
++                                            if (m.voiceTrigger.isNotBlank()) {
++                                                Text(
++                                                    text = "Триггер: «${m.voiceTrigger}»",
++                                                    color = MxGold,
++                                                    fontSize = 11.sp
++                                                )
++                                            }
++                                            Text(
++                                                text = m.targetPackage,
++                                                color = Color(0xFF94A3B8),
++                                                fontSize = 11.sp,
++                                                maxLines = 1,
++                                                overflow = TextOverflow.Ellipsis
++                                            )
++                                        }
++                                        IconButton(onClick = {
++                                            scope.launch {
++                                                val res = runner.run(m.title, m.stepsJson)
++                                                Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
++                                            }
++                                        }) {
++                                            Icon(Icons.Default.PlayArrow, contentDescription = "Запустить", tint = MxCyan)
++                                        }
++                                        IconButton(onClick = {
++                                            scope.launch { MacroExplorerStore.deleteMacro(context, m.id) }
++                                        }) {
++                                            Icon(Icons.Default.Delete, contentDescription = "Удалить", tint = Color(0xFFEF4444))
++                                        }
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++    }
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerStore.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerStore.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerStore.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerStore.kt	2026-12-22 08:52:11.399207691 +0000
+@@ -0,0 +1,304 @@
++package com.ai.assistance.operit.macroexplorer
++
++import android.content.Context
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlinx.coroutines.withContext
++import org.json.JSONArray
++import org.json.JSONObject
++import java.io.File
++
++/**
++ * Лёгкое локальное JSON-хранилище Macro Explorer внутри filesDir.
++ * Не затрагивает миграции основной базы данных Room в Operit.
++ */
++object MacroExplorerStore {
++    private const val DIR_NAME = "macro_explorer"
++    private const val APPS_FILE = "apps.json"
++    private const val MACROS_FILE = "macros.json"
++    private const val GRAPH_FILE = "graph.json"
++
++    private val _apps = MutableStateFlow<List<ScannedAppRecord>>(emptyList())
++    val apps: StateFlow<List<ScannedAppRecord>> = _apps.asStateFlow()
++
++    private val _macros = MutableStateFlow<List<SavedMacroRecord>>(emptyList())
++    val macros: StateFlow<List<SavedMacroRecord>> = _macros.asStateFlow()
++
++    private val _nodes = MutableStateFlow<List<ScreenNodeRecord>>(emptyList())
++    private val _edges = MutableStateFlow<List<UiEdgeRecord>>(emptyList())
++
++    @Volatile
++    private var loaded = false
++
++    private fun storeDir(context: Context): File {
++        return File(context.applicationContext.filesDir, DIR_NAME).apply { mkdirs() }
++    }
++
++    suspend fun ensureLoaded(context: Context) = withContext(Dispatchers.IO) {
++        if (loaded) return@withContext
++        val dir = storeDir(context)
++        _apps.value = readApps(File(dir, APPS_FILE))
++        _macros.value = readMacros(File(dir, MACROS_FILE))
++        val (n, e) = readGraph(File(dir, GRAPH_FILE))
++        _nodes.value = n
++        _edges.value = e
++        loaded = true
++    }
++
++    suspend fun replaceAppsPreserveExclusion(context: Context, scanned: List<ScannedAppRecord>) =
++        withContext(Dispatchers.IO) {
++            ensureLoaded(context)
++            val excludedMap = _apps.value.associate { it.packageName to it.isExcluded }
++            val merged = scanned.map { app ->
++                app.copy(isExcluded = excludedMap[app.packageName] ?: app.isExcluded)
++            }
++            _apps.value = merged
++            writeApps(File(storeDir(context), APPS_FILE), merged)
++        }
++
++    suspend fun setAppExcluded(context: Context, packageName: String, excluded: Boolean) =
++        withContext(Dispatchers.IO) {
++            ensureLoaded(context)
++            val updated = _apps.value.map {
++                if (it.packageName == packageName) it.copy(isExcluded = excluded) else it
++            }
++            _apps.value = updated
++            writeApps(File(storeDir(context), APPS_FILE), updated)
++        }
++
++    suspend fun saveMacro(context: Context, record: SavedMacroRecord): SavedMacroRecord =
++        withContext(Dispatchers.IO) {
++            ensureLoaded(context)
++            val current = _macros.value.toMutableList()
++            val finalRecord = if (record.id == 0L) {
++                val nextId = (current.maxOfOrNull { it.id } ?: 0L) + 1L
++                record.copy(id = nextId)
++            } else {
++                record
++            }
++            val idx = current.indexOfFirst { it.id == finalRecord.id }
++            if (idx >= 0) current[idx] = finalRecord else current.add(0, finalRecord)
++            _macros.value = current
++            writeMacros(File(storeDir(context), MACROS_FILE), current)
++            finalRecord
++        }
++
++    suspend fun deleteMacro(context: Context, id: Long) = withContext(Dispatchers.IO) {
++        ensureLoaded(context)
++        val updated = _macros.value.filterNot { it.id == id }
++        _macros.value = updated
++        writeMacros(File(storeDir(context), MACROS_FILE), updated)
++    }
++
++    suspend fun findByVoiceTrigger(context: Context, spokenText: String): SavedMacroRecord? {
++        ensureLoaded(context)
++        val needle = spokenText.trim().lowercase()
++        if (needle.length < 3) return null
++        return _macros.value.firstOrNull { macro ->
++            val trigger = macro.voiceTrigger.trim().lowercase()
++            trigger.isNotEmpty() && !macro.isDraft &&
++                (needle == trigger || needle.contains(trigger) || trigger.contains(needle))
++        }
++    }
++
++    suspend fun saveScreenNodeIfNew(context: Context, node: ScreenNodeRecord): Boolean =
++        withContext(Dispatchers.IO) {
++            ensureLoaded(context)
++            val exists = _nodes.value.any {
++                it.packageName == node.packageName && it.screenHash == node.screenHash
++            }
++            if (exists) return@withContext false
++            val updated = _nodes.value + node
++            _nodes.value = updated
++            writeGraph(File(storeDir(context), GRAPH_FILE), updated, _edges.value)
++            true
++        }
++
++    suspend fun saveEdgeIfNew(context: Context, edge: UiEdgeRecord): Boolean =
++        withContext(Dispatchers.IO) {
++            ensureLoaded(context)
++            val exists = _edges.value.any {
++                it.packageName == edge.packageName &&
++                    it.fromScreenHash == edge.fromScreenHash &&
++                    it.actionType == edge.actionType &&
++                    it.targetText == edge.targetText &&
++                    it.targetViewId == edge.targetViewId &&
++                    it.toScreenHash == edge.toScreenHash
++            }
++            if (exists) return@withContext false
++            val updated = _edges.value + edge
++            _edges.value = updated
++            writeGraph(File(storeDir(context), GRAPH_FILE), _nodes.value, updated)
++            true
++        }
++
++    fun countNodesFor(packageName: String): Int =
++        _nodes.value.count { it.packageName == packageName }
++
++    fun countEdgesFor(packageName: String): Int =
++        _edges.value.count { it.packageName == packageName }
++
++    private fun readApps(file: File): List<ScannedAppRecord> = runCatching {
++        if (!file.exists()) return emptyList()
++        val arr = JSONArray(file.readText())
++        buildList {
++            for (i in 0 until arr.length()) {
++                val o = arr.getJSONObject(i)
++                val linksArr = o.optJSONArray("deepLinks") ?: JSONArray()
++                val links = buildList {
++                    for (j in 0 until linksArr.length()) {
++                        val l = linksArr.getJSONObject(j)
++                        add(
++                            MacroDeepLinkInfo(
++                                scheme = l.optString("scheme"),
++                                host = l.optString("host"),
++                                path = l.optString("path"),
++                                activityName = l.optString("activityName")
++                            )
++                        )
++                    }
++                }
++                add(
++                    ScannedAppRecord(
++                        packageName = o.optString("packageName"),
++                        appName = o.optString("appName"),
++                        isExcluded = o.optBoolean("isExcluded", false),
++                        deepLinks = links,
++                        lastScannedAt = o.optLong("lastScannedAt", 0L)
++                    )
++                )
++            }
++        }
++    }.getOrDefault(emptyList())
++
++    private fun writeApps(file: File, apps: List<ScannedAppRecord>) {
++        val arr = JSONArray()
++        for (a in apps) {
++            val linksArr = JSONArray()
++            for (l in a.deepLinks) {
++                linksArr.put(
++                    JSONObject()
++                        .put("scheme", l.scheme)
++                        .put("host", l.host)
++                        .put("path", l.path)
++                        .put("activityName", l.activityName)
++                )
++            }
++            arr.put(
++                JSONObject()
++                    .put("packageName", a.packageName)
++                    .put("appName", a.appName)
++                    .put("isExcluded", a.isExcluded)
++                    .put("deepLinks", linksArr)
++                    .put("lastScannedAt", a.lastScannedAt)
++            )
++        }
++        runCatching { file.writeText(arr.toString()) }
++    }
++
++    private fun readMacros(file: File): List<SavedMacroRecord> = runCatching {
++        if (!file.exists()) return emptyList()
++        val arr = JSONArray(file.readText())
++        buildList {
++            for (i in 0 until arr.length()) {
++                val o = arr.getJSONObject(i)
++                add(
++                    SavedMacroRecord(
++                        id = o.optLong("id"),
++                        title = o.optString("title"),
++                        voiceTrigger = o.optString("voiceTrigger"),
++                        targetPackage = o.optString("targetPackage"),
++                        stepsJson = o.optString("stepsJson"),
++                        isDraft = o.optBoolean("isDraft", false),
++                        createdAt = o.optLong("createdAt", 0L)
++                    )
++                )
++            }
++        }
++    }.getOrDefault(emptyList())
++
++    private fun writeMacros(file: File, macros: List<SavedMacroRecord>) {
++        val arr = JSONArray()
++        for (m in macros) {
++            arr.put(
++                JSONObject()
++                    .put("id", m.id)
++                    .put("title", m.title)
++                    .put("voiceTrigger", m.voiceTrigger)
++                    .put("targetPackage", m.targetPackage)
++                    .put("stepsJson", m.stepsJson)
++                    .put("isDraft", m.isDraft)
++                    .put("createdAt", m.createdAt)
++            )
++        }
++        runCatching { file.writeText(arr.toString()) }
++    }
++
++    private fun readGraph(file: File): Pair<List<ScreenNodeRecord>, List<UiEdgeRecord>> = runCatching {
++        if (!file.exists()) return emptyList<ScreenNodeRecord>() to emptyList()
++        val root = JSONObject(file.readText())
++        val nArr = root.optJSONArray("nodes") ?: JSONArray()
++        val eArr = root.optJSONArray("edges") ?: JSONArray()
++        val nodes = buildList {
++            for (i in 0 until nArr.length()) {
++                val o = nArr.getJSONObject(i)
++                add(
++                    ScreenNodeRecord(
++                        packageName = o.optString("packageName"),
++                        screenHash = o.optString("screenHash"),
++                        summaryText = o.optString("summaryText"),
++                        snapshotJson = o.optString("snapshotJson"),
++                        visitedAt = o.optLong("visitedAt", 0L)
++                    )
++                )
++            }
++        }
++        val edges = buildList {
++            for (i in 0 until eArr.length()) {
++                val o = eArr.getJSONObject(i)
++                add(
++                    UiEdgeRecord(
++                        packageName = o.optString("packageName"),
++                        fromScreenHash = o.optString("fromScreenHash"),
++                        actionType = o.optString("actionType"),
++                        targetText = o.optString("targetText"),
++                        targetViewId = o.optString("targetViewId"),
++                        toScreenHash = o.optString("toScreenHash")
++                    )
++                )
++            }
++        }
++        nodes to edges
++    }.getOrDefault(emptyList<ScreenNodeRecord>() to emptyList())
++
++    private fun writeGraph(file: File, nodes: List<ScreenNodeRecord>, edges: List<UiEdgeRecord>) {
++        val nArr = JSONArray()
++        for (n in nodes) {
++            nArr.put(
++                JSONObject()
++                    .put("packageName", n.packageName)
++                    .put("screenHash", n.screenHash)
++                    .put("summaryText", n.summaryText)
++                    .put("snapshotJson", n.snapshotJson)
++                    .put("visitedAt", n.visitedAt)
++            )
++        }
++        val eArr = JSONArray()
++        for (e in edges) {
++            eArr.put(
++                JSONObject()
++                    .put("packageName", e.packageName)
++                    .put("fromScreenHash", e.fromScreenHash)
++                    .put("actionType", e.actionType)
++                    .put("targetText", e.targetText)
++                    .put("targetViewId", e.targetViewId)
++                    .put("toScreenHash", e.toScreenHash)
++            )
++        }
++        runCatching {
++            file.writeText(JSONObject().put("nodes", nArr).put("edges", eArr).toString())
++        }
++    }
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroModels.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroModels.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroModels.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroModels.kt	2026-12-22 08:52:11.399207691 +0000
+@@ -0,0 +1,157 @@
++package com.ai.assistance.operit.macroexplorer
++
++import org.json.JSONArray
++import org.json.JSONObject
++
++data class MacroDeepLinkInfo(
++    val scheme: String,
++    val host: String = "",
++    val path: String = "",
++    val activityName: String = ""
++) {
++    val displayUri: String
++        get() = buildString {
++            append(scheme).append("://")
++            if (host.isNotEmpty()) append(host)
++            if (path.isNotEmpty()) {
++                if (!path.startsWith("/")) append("/")
++                append(path)
++            }
++        }
++}
++
++data class ScannedAppRecord(
++    val packageName: String,
++    val appName: String,
++    val isExcluded: Boolean = false,
++    val deepLinks: List<MacroDeepLinkInfo> = emptyList(),
++    val lastScannedAt: Long = System.currentTimeMillis()
++)
++
++data class ScreenNodeRecord(
++    val packageName: String,
++    val screenHash: String,
++    val summaryText: String,
++    val snapshotJson: String,
++    val visitedAt: Long = System.currentTimeMillis()
++)
++
++data class UiEdgeRecord(
++    val packageName: String,
++    val fromScreenHash: String,
++    val actionType: String,
++    val targetText: String,
++    val targetViewId: String,
++    val toScreenHash: String
++)
++
++sealed class MacroStepItem {
++    data class OpenApp(val packageName: String) : MacroStepItem()
++    data class OpenDeepLink(val uri: String) : MacroStepItem()
++    data class ClickText(val text: String) : MacroStepItem()
++    data class ClickId(val viewId: String) : MacroStepItem()
++    data class InputText(val viewIdOrHint: String, val value: String) : MacroStepItem()
++    data class Scroll(val direction: String = "down") : MacroStepItem()
++    data object Back : MacroStepItem()
++    data class Wait(val ms: Long) : MacroStepItem()
++
++    fun describe(): String = when (this) {
++        is OpenApp -> "Открыть $packageName"
++        is OpenDeepLink -> "Deep link: $uri"
++        is ClickText -> "Нажать «$text»"
++        is ClickId -> "Нажать #$viewId"
++        is InputText -> "Ввод «$value» в $viewIdOrHint"
++        is Scroll -> "Прокрутка ($direction)"
++        Back -> "Назад"
++        is Wait -> "Пауза ${ms} мс"
++    }
++}
++
++data class SavedMacroRecord(
++    val id: Long,
++    val title: String,
++    val voiceTrigger: String,
++    val targetPackage: String,
++    val stepsJson: String,
++    val isDraft: Boolean = false,
++    val createdAt: Long = System.currentTimeMillis()
++)
++
++object MacroStepJson {
++    fun encode(steps: List<MacroStepItem>): String {
++        val arr = JSONArray()
++        for (s in steps) {
++            val o = JSONObject()
++            when (s) {
++                is MacroStepItem.OpenApp -> {
++                    o.put("type", "open_app")
++                    o.put("packageName", s.packageName)
++                }
++                is MacroStepItem.OpenDeepLink -> {
++                    o.put("type", "open_deep_link")
++                    o.put("uri", s.uri)
++                }
++                is MacroStepItem.ClickText -> {
++                    o.put("type", "click_text")
++                    o.put("text", s.text)
++                }
++                is MacroStepItem.ClickId -> {
++                    o.put("type", "click_id")
++                    o.put("viewId", s.viewId)
++                }
++                is MacroStepItem.InputText -> {
++                    o.put("type", "input_text")
++                    o.put("viewIdOrHint", s.viewIdOrHint)
++                    o.put("value", s.value)
++                }
++                is MacroStepItem.Scroll -> {
++                    o.put("type", "scroll")
++                    o.put("direction", s.direction)
++                }
++                MacroStepItem.Back -> {
++                    o.put("type", "back")
++                }
++                is MacroStepItem.Wait -> {
++                    o.put("type", "wait")
++                    o.put("ms", s.ms)
++                }
++            }
++            arr.put(o)
++        }
++        return arr.toString(2)
++    }
++
++    fun decode(rawJson: String): Result<List<MacroStepItem>> = runCatching {
++        require(rawJson.isNotBlank()) { "JSON шагов пуст" }
++        val arr = JSONArray(rawJson)
++        val out = mutableListOf<MacroStepItem>()
++        for (i in 0 until arr.length()) {
++            val o = arr.getJSONObject(i)
++            when (o.optString("type")) {
++                "open_app" -> out.add(MacroStepItem.OpenApp(o.optString("packageName")))
++                "open_deep_link" -> out.add(MacroStepItem.OpenDeepLink(o.optString("uri")))
++                "click_text" -> out.add(MacroStepItem.ClickText(o.optString("text")))
++                "click_id" -> out.add(MacroStepItem.ClickId(o.optString("viewId")))
++                "input_text" -> out.add(
++                    MacroStepItem.InputText(
++                        viewIdOrHint = o.optString("viewIdOrHint"),
++                        value = o.optString("value")
++                    )
++                )
++                "scroll" -> out.add(MacroStepItem.Scroll(o.optString("direction", "down")))
++                "back" -> out.add(MacroStepItem.Back)
++                "wait" -> out.add(MacroStepItem.Wait(o.optLong("ms", 600L)))
++            }
++        }
++        out
++    }
++
++    fun sampleFor(targetPackage: String): List<MacroStepItem> = listOf(
++        MacroStepItem.OpenApp(targetPackage),
++        MacroStepItem.Wait(1200L),
++        MacroStepItem.Scroll("down"),
++        MacroStepItem.Wait(700L),
++        MacroStepItem.Scroll("up"),
++        MacroStepItem.Back
++    )
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroOverlayController.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroOverlayController.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroOverlayController.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroOverlayController.kt	2026-12-22 08:52:11.399207691 +0000
+@@ -0,0 +1,151 @@
++package com.ai.assistance.operit.macroexplorer
++
++import android.content.Context
++import android.graphics.Color
++import android.graphics.PixelFormat
++import android.graphics.Typeface
++import android.graphics.drawable.GradientDrawable
++import android.os.Build
++import android.os.Handler
++import android.os.Looper
++import android.provider.Settings
++import android.text.TextUtils
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.View
++import android.view.WindowManager
++import android.widget.LinearLayout
++import android.widget.TextView
++import kotlin.math.roundToInt
++
++class MacroOverlayController(context: Context) {
++    private val appContext = context.applicationContext
++    private val wm = appContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
++    private val mainHandler = Handler(Looper.getMainLooper())
++
++    @Volatile private var rootView: View? = null
++    @Volatile private var statusView: TextView? = null
++    @Volatile private var onStopCallback: (() -> Unit)? = null
++
++    fun canDrawOverlays(): Boolean =
++        Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
++            runCatching { Settings.canDrawOverlays(appContext) }.getOrDefault(false)
++
++    fun show(initialText: String, onStopClick: () -> Unit): Boolean {
++        if (!canDrawOverlays()) return false
++        onStopCallback = onStopClick
++        mainHandler.post {
++            if (!canDrawOverlays()) return@post
++            val existing = statusView
++            if (rootView != null && existing != null) {
++                existing.text = initialText
++                return@post
++            }
++            attach(initialText)
++        }
++        return true
++    }
++
++    fun updateText(text: String) {
++        mainHandler.post { statusView?.text = text }
++    }
++
++    fun hide() {
++        onStopCallback = null
++        mainHandler.post {
++            val view = rootView ?: return@post
++            runCatching { wm.removeView(view) }
++            rootView = null
++            statusView = null
++        }
++    }
++
++    private fun attach(initialText: String) {
++        val density = appContext.resources.displayMetrics.density
++        val dp = { v: Int -> (v * density).roundToInt() }
++
++        val container = LinearLayout(appContext).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            elevation = dp(8).toFloat()
++            setPadding(dp(14), dp(8), dp(8), dp(8))
++            background = GradientDrawable().apply {
++                shape = GradientDrawable.RECTANGLE
++                cornerRadius = dp(24).toFloat()
++                setColor(Color.parseColor("#E60B1222"))
++                setStroke(dp(1), Color.parseColor("#804EE2EC"))
++            }
++        }
++
++        val dot = View(appContext).apply {
++            background = GradientDrawable().apply {
++                shape = GradientDrawable.OVAL
++                setColor(Color.parseColor("#4EE2EC"))
++            }
++        }
++        container.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(10) })
++
++        val label = TextView(appContext).apply {
++            text = initialText
++            setTextColor(Color.parseColor("#F5F7FA"))
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++            maxLines = 2
++            ellipsize = TextUtils.TruncateAt.END
++            maxWidth = (appContext.resources.displayMetrics.widthPixels * 0.56f).roundToInt()
++        }
++        container.addView(
++            label,
++            LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.WRAP_CONTENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT
++            ).apply { marginEnd = dp(12) }
++        )
++
++        val stopBtn = TextView(appContext).apply {
++            text = "Стоп"
++            setTextColor(Color.WHITE)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++            typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
++            gravity = Gravity.CENTER
++            minHeight = dp(32)
++            minWidth = dp(58)
++            setPadding(dp(12), dp(6), dp(12), dp(6))
++            background = GradientDrawable().apply {
++                shape = GradientDrawable.RECTANGLE
++                cornerRadius = dp(16).toFloat()
++                setColor(Color.parseColor("#EF4444"))
++            }
++            isClickable = true
++            isFocusable = false
++            setOnClickListener { onStopCallback?.invoke() }
++        }
++        container.addView(stopBtn)
++
++        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
++            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
++        } else {
++            @Suppress("DEPRECATION")
++            WindowManager.LayoutParams.TYPE_PHONE
++        }
++
++        val params = WindowManager.LayoutParams(
++            WindowManager.LayoutParams.WRAP_CONTENT,
++            WindowManager.LayoutParams.WRAP_CONTENT,
++            type,
++            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
++                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
++                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
++            PixelFormat.TRANSLUCENT
++        ).apply {
++            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
++            val resId = appContext.resources.getIdentifier("status_bar_height", "dimen", "android")
++            y = (if (resId > 0) appContext.resources.getDimensionPixelSize(resId) else dp(24)) + dp(10)
++        }
++
++        if (runCatching { wm.addView(container, params) }.isSuccess) {
++            rootView = container
++            statusView = label
++        }
++    }
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroSafeCrawler.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroSafeCrawler.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroSafeCrawler.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroSafeCrawler.kt	2026-12-22 08:52:11.399207691 +0000
+@@ -0,0 +1,228 @@
++package com.ai.assistance.operit.macroexplorer
++
++import android.content.Context
++import android.content.Intent
++import com.ai.assistance.operit.services.AvaAccessibilityService
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.withContext
++import java.security.MessageDigest
++
++data class MacroCrawlResult(
++    val packageName: String,
++    val appName: String,
++    val stopReason: String,
++    val stepsExecuted: Int,
++    val uniqueScreensVisited: Int,
++    val newScreensSaved: Int,
++    val newEdgesSaved: Int
++)
++
++class MacroSafeCrawler(
++    private val context: Context,
++    private val overlay: MacroOverlayController
++) {
++    @Volatile var isCancelled: Boolean = false
++        private set
++
++    fun cancel() { isCancelled = true }
++
++    suspend fun crawl(
++        packageName: String,
++        appName: String,
++        maxSteps: Int = 10,
++        maxDurationMs: Long = 25_000L
++    ): MacroCrawlResult = withContext(Dispatchers.IO) {
++        isCancelled = false
++        val startMs = System.currentTimeMillis()
++        var steps = 0
++        var newScreens = 0
++        var newEdges = 0
++        val visited = linkedSetOf<String>()
++        val clicked = mutableSetOf<String>()
++        val backed = mutableSetOf<String>()
++        var reason = "Достигнут лимит шагов"
++
++        overlay.show("Обход: $appName") { cancel() }
++        try {
++            if (!AvaAccessibilityService.isEnabled()) {
++                return@withContext MacroCrawlResult(
++                    packageName, appName, "Сервис Accessibility не подключён", 0, 0, 0, 0
++                )
++            }
++            val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName)
++                ?: return@withContext MacroCrawlResult(
++                    packageName, appName, "Не удалось открыть приложение", 0, 0, 0, 0
++                )
++            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
++            if (runCatching { context.startActivity(launchIntent) }.isFailure) {
++                return@withContext MacroCrawlResult(
++                    packageName, appName, "Ошибка запуска приложения", 0, 0, 0, 0
++                )
++            }
++
++            val firstSnap = waitForForeground(packageName)
++            if (isCancelled) {
++                reason = "Остановлено пользователем"
++            } else if (firstSnap == null || firstSnap.packageName != packageName) {
++                reason = "Выход из целевого приложения"
++            } else if (firstSnap.isSensitive) {
++                reason = firstSnap.sensitiveReason ?: "Чувствительный экран"
++            } else {
++                var hash = computeHash(firstSnap)
++                visited.add(hash)
++                if (saveNode(packageName, hash, firstSnap)) newScreens++
++
++                while (true) {
++                    if (isCancelled) { reason = "Остановлено пользователем"; break }
++                    if (System.currentTimeMillis() - startMs >= maxDurationMs) { reason = "Лимит времени"; break }
++                    if (steps >= maxSteps) { reason = "Лимит шагов"; break }
++
++                    val current = AvaAccessibilityService.captureScreenSnapshot()
++                    if (current == null || current.isSensitive) {
++                        reason = current?.sensitiveReason ?: "Чувствительный экран"; break
++                    }
++                    if (current.packageName != packageName) {
++                        reason = "Выход из целевого приложения"; break
++                    }
++                    hash = computeHash(current)
++                    if (visited.add(hash) && saveNode(packageName, hash, current)) newScreens++
++
++                    val candidate = current.nodes
++                        .filter {
++                            it.isClickable && !it.isPassword && !it.isEditable &&
++                                hasId(it) && !isBlocked(it) &&
++                                sig(hash, it) !in clicked
++                        }
++                        .maxByOrNull { score(it) }
++
++                    if (candidate == null) {
++                        if (hash !in backed && visited.size > 1) {
++                            backed.add(hash)
++                            steps++
++                            overlay.updateText("Обход $steps/$maxSteps: Назад")
++                            if (!AvaAccessibilityService.performBackAction()) {
++                                reason = "Нет безопасных действий"; break
++                            }
++                            delay(1100L)
++                            continue
++                        }
++                        reason = "Нет безопасных действий"
++                        break
++                    }
++
++                    clicked.add(sig(hash, candidate))
++                    val targetText = candidate.text ?: candidate.contentDescription ?: ""
++                    val targetId = candidate.viewId ?: ""
++                    val label = targetText.ifBlank { targetId.ifBlank { candidate.className } }
++                    steps++
++                    overlay.updateText("Обход $steps/$maxSteps: $label")
++                    if (!AvaAccessibilityService.clickBySnapshot(candidate)) continue
++
++                    delay(1200L)
++                    val after = AvaAccessibilityService.captureScreenSnapshot()
++                    if (after == null || after.isSensitive) {
++                        reason = after?.sensitiveReason ?: "Чувствительный экран"; break
++                    }
++                    if (after.packageName != packageName) {
++                        reason = "Выход из целевого приложения"; break
++                    }
++                    val nextHash = computeHash(after)
++                    if (visited.add(nextHash) && saveNode(packageName, nextHash, after)) newScreens++
++                    if (MacroExplorerStore.saveEdgeIfNew(
++                            context,
++                            UiEdgeRecord(packageName, hash, "CLICK", targetText.take(120), targetId.take(120), nextHash)
++                        )
++                    ) {
++                        newEdges++
++                    }
++                }
++            }
++
++            runCatching {
++                context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
++                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
++                    context.startActivity(this)
++                }
++            }
++            MacroCrawlResult(packageName, appName, reason, steps, visited.size, newScreens, newEdges)
++        } catch (ce: CancellationException) {
++            throw ce
++        } finally {
++            overlay.hide()
++        }
++    }
++
++    private suspend fun waitForForeground(targetPkg: String): MacroScreenSnapshot? {
++        val deadline = System.currentTimeMillis() + 4000L
++        while (System.currentTimeMillis() < deadline && !isCancelled) {
++            val s = AvaAccessibilityService.captureScreenSnapshot()
++            if (s != null && s.packageName == targetPkg) {
++                delay(450L)
++                return AvaAccessibilityService.captureScreenSnapshot()
++            }
++            delay(120L)
++        }
++        return AvaAccessibilityService.captureScreenSnapshot()
++    }
++
++    private suspend fun saveNode(pkg: String, hash: String, snap: MacroScreenSnapshot): Boolean {
++        val summary = snap.nodes.mapNotNull { it.text ?: it.contentDescription }
++            .map { it.replace('
++', ' ').trim() }.filter { it.isNotEmpty() }.distinct().take(6)
++            .joinToString(" · ").take(140).ifBlank { pkg }
++        return MacroExplorerStore.saveScreenNodeIfNew(
++            context,
++            ScreenNodeRecord(pkg, hash, summary, snap.toCompactJson(0))
++        )
++    }
++
++    private fun hasId(n: MacroUiNodeSnapshot) =
++        !n.viewId.isNullOrBlank() || !n.text.isNullOrBlank() || !n.contentDescription.isNullOrBlank()
++
++    private fun isBlocked(n: MacroUiNodeSnapshot): Boolean {
++        val hay = listOfNotNull(n.text, n.contentDescription, n.viewId).joinToString(" ").lowercase()
++        return STOP_WORDS.any { hay.contains(it) }
++    }
++
++    private fun score(n: MacroUiNodeSnapshot): Int {
++        val hay = listOfNotNull(n.text, n.contentDescription, n.viewId).joinToString(" ").lowercase()
++        var s = 0
++        if (NAV_WORDS.any { hay.contains(it) }) s += 100
++        if (!n.viewId.isNullOrBlank()) s += 20
++        if (!n.text.isNullOrBlank() || !n.contentDescription.isNullOrBlank()) s += 15
++        return s
++    }
++
++    private fun sig(hash: String, n: MacroUiNodeSnapshot) =
++        "$hash|${n.viewId.orEmpty()}|${n.text.orEmpty()}|${n.contentDescription.orEmpty()}"
++
++    private fun computeHash(snap: MacroScreenSnapshot): String {
++        val tokens = snap.nodes.flatMap { n ->
++            buildList {
++                n.viewId?.takeIf { it.isNotBlank() }?.let { add("id:$it") }
++                val lbl = (n.text ?: n.contentDescription)?.trim()
++                if (!lbl.isNullOrBlank() && lbl.length <= 40 && lbl.any { it.isLetter() }) {
++                    add("t:${lbl.lowercase()}")
++                }
++            }
++        }.distinct().sorted().take(40)
++        val raw = if (tokens.isEmpty()) "${snap.packageName}|${snap.lastEventClass.orEmpty()}"
++        else "${snap.packageName}|${tokens.joinToString("|")}"
++        val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
++        return digest.take(8).joinToString("") { "%02x".format(it) }
++    }
++
++    companion object {
++        private val STOP_WORDS = listOf(
++            "оплат", "перевести", "перевод", "отправ", "удал", "выйти", "выход", "подтверд",
++            "купить", "заказ", "pay", "send", "transfer", "delete", "remove", "logout",
++            "confirm", "buy", "order", "call", "позвон"
++        )
++        private val NAV_WORDS = listOf(
++            "вкладк", "меню", "поиск", "настройк", "главн", "профил", "каталог", "фильтр",
++            "tab", "menu", "search", "setting", "home", "nav", "more", "filter", "explore", "profile"
++        )
++    }
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroStepRunner.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroStepRunner.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroStepRunner.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroStepRunner.kt	2026-12-22 08:52:11.399207691 +0000
+@@ -0,0 +1,117 @@
++package com.ai.assistance.operit.macroexplorer
++
++import android.content.Context
++import android.content.Intent
++import android.net.Uri
++import com.ai.assistance.operit.services.AvaAccessibilityService
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.withContext
++
++data class MacroExecutionResult(
++    val succeeded: Boolean,
++    val message: String
++)
++
++class MacroStepRunner(
++    private val context: Context,
++    private val overlay: MacroOverlayController
++) {
++    @Volatile var isCancelled: Boolean = false
++        private set
++
++    fun cancel() { isCancelled = true }
++
++    suspend fun run(title: String, stepsJson: String): MacroExecutionResult =
++        withContext(Dispatchers.IO) {
++            isCancelled = false
++            val steps = MacroStepJson.decode(stepsJson).getOrElse {
++                return@withContext MacroExecutionResult(false, "Ошибка JSON: ${it.message}")
++            }
++            if (steps.isEmpty()) {
++                return@withContext MacroExecutionResult(false, "Список шагов пуст")
++            }
++
++            overlay.show("Старт: $title") { cancel() }
++            try {
++                for ((idx, step) in steps.withIndex()) {
++                    if (isCancelled) return@withContext MacroExecutionResult(false, "Остановлено пользователем")
++                    val num = idx + 1
++                    overlay.updateText("Шаг $num/${steps.size}: ${step.describe()}")
++
++                    val ok = when (step) {
++                        is MacroStepItem.OpenApp -> {
++                            val intent = context.packageManager.getLaunchIntentForPackage(step.packageName)
++                                ?: return@withContext MacroExecutionResult(false, "Приложение ${step.packageName} не найдено")
++                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
++                            val started = runCatching { context.startActivity(intent) }.isSuccess
++                            if (started) delay(800L)
++                            started
++                        }
++                        is MacroStepItem.OpenDeepLink -> {
++                            val uri = runCatching { Uri.parse(step.uri) }.getOrNull()
++                                ?: return@withContext MacroExecutionResult(false, "Неверный URI: ${step.uri}")
++                            val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++                            val started = runCatching { context.startActivity(intent) }.isSuccess
++                            if (started) delay(800L)
++                            started
++                        }
++                        is MacroStepItem.Wait -> {
++                            cancellableDelay(step.ms.coerceIn(0L, 60_000L))
++                        }
++                        MacroStepItem.Back -> {
++                            if (!AvaAccessibilityService.isEnabled()) {
++                                return@withContext MacroExecutionResult(false, "Сервис Accessibility не подключён")
++                            }
++                            val res = AvaAccessibilityService.performBackAction()
++                            if (res) delay(450L)
++                            res
++                        }
++                        is MacroStepItem.ClickText -> retry { AvaAccessibilityService.clickByText(step.text) }
++                        is MacroStepItem.ClickId -> retry { AvaAccessibilityService.clickByViewId(step.viewId) }
++                        is MacroStepItem.InputText -> retry { AvaAccessibilityService.inputText(step.viewIdOrHint, step.value) }
++                        is MacroStepItem.Scroll -> retry { AvaAccessibilityService.scroll(step.direction) }
++                    }
++
++                    if (!ok) {
++                        val msg = "Сбой на шаге $num: ${step.describe()}"
++                        overlay.updateText(msg)
++                        delay(800L)
++                        return@withContext MacroExecutionResult(false, msg)
++                    }
++                }
++                overlay.updateText("Готово: $title")
++                delay(500L)
++                MacroExecutionResult(true, "Выполнено: $title")
++            } catch (ce: CancellationException) {
++                throw ce
++            } finally {
++                overlay.hide()
++            }
++        }
++
++    private suspend fun retry(block: () -> Boolean): Boolean {
++        if (!AvaAccessibilityService.isEnabled()) return false
++        repeat(3) { attempt ->
++            if (isCancelled) return false
++            if (block()) {
++                delay(450L)
++                return !isCancelled
++            }
++            if (attempt < 2) {
++                if (!cancellableDelay(500L)) return false
++            }
++        }
++        return false
++    }
++
++    private suspend fun cancellableDelay(ms: Long): Boolean {
++        val end = System.currentTimeMillis() + ms
++        while (System.currentTimeMillis() < end) {
++            if (isCancelled) return false
++            delay(100L)
++        }
++        return !isCancelled
++    }
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroUiNode.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroUiNode.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroUiNode.kt	1970-01-01 00:00:00.000000000 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroUiNode.kt	2026-12-22 08:52:11.399207691 +0000
+@@ -0,0 +1,171 @@
++package com.ai.assistance.operit.macroexplorer
++
++import android.graphics.Rect
++import android.os.Build
++import android.view.accessibility.AccessibilityNodeInfo
++import org.json.JSONArray
++import org.json.JSONObject
++
++data class MacroUiNodeSnapshot(
++    val id: Int,
++    val className: String,
++    val text: String?,
++    val contentDescription: String?,
++    val viewId: String?,
++    val isClickable: Boolean,
++    val isEditable: Boolean,
++    val isScrollable: Boolean,
++    val isPassword: Boolean,
++    val bounds: Rect
++)
++
++data class MacroScreenSnapshot(
++    val packageName: String,
++    val lastEventClass: String?,
++    val timestampMs: Long,
++    val isSensitive: Boolean,
++    val sensitiveReason: String?,
++    val totalVisitedNodes: Int,
++    val nodes: List<MacroUiNodeSnapshot>
++) {
++    fun toCompactJson(indentSpaces: Int = 2): String {
++        val root = JSONObject()
++        root.put("packageName", packageName)
++        if (!lastEventClass.isNullOrBlank()) root.put("eventClass", lastEventClass)
++        root.put("isSensitive", isSensitive)
++        if (!sensitiveReason.isNullOrBlank()) root.put("sensitiveReason", sensitiveReason)
++        val arr = JSONArray()
++        for (n in nodes) {
++            val o = JSONObject()
++            o.put("id", n.id)
++            o.put("className", n.className)
++            if (!n.text.isNullOrBlank()) o.put("text", n.text)
++            if (!n.contentDescription.isNullOrBlank()) o.put("contentDescription", n.contentDescription)
++            if (!n.viewId.isNullOrBlank()) o.put("viewId", n.viewId)
++            if (n.isClickable) o.put("isClickable", true)
++            if (n.isEditable) o.put("isEditable", true)
++            if (n.isScrollable) o.put("isScrollable", true)
++            if (n.isPassword) o.put("isPassword", true)
++            o.put("bounds", "${n.bounds.left},${n.bounds.top},${n.bounds.right},${n.bounds.bottom}")
++            arr.put(o)
++        }
++        root.put("nodes", arr)
++        return if (indentSpaces > 0) root.toString(indentSpaces) else root.toString()
++    }
++}
++
++object MacroUiTreeParser {
++    private const val MAX_DEPTH = 48
++    private const val MAX_VISITED_NODES = 1500
++    private const val PASSWORD_MASK = "[скрыто]"
++
++    fun parse(
++        rootNode: AccessibilityNodeInfo?,
++        fallbackPackageName: String = "",
++        lastEventClass: String? = null
++    ): MacroScreenSnapshot {
++        val timestamp = System.currentTimeMillis()
++        if (rootNode == null) {
++            return MacroScreenSnapshot(
++                packageName = fallbackPackageName.ifBlank { "unknown" },
++                lastEventClass = lastEventClass,
++                timestampMs = timestamp,
++                isSensitive = true,
++                sensitiveReason = "Пустое дерево экрана (FLAG_SECURE или окно недоступно)",
++                totalVisitedNodes = 0,
++                nodes = emptyList()
++            )
++        }
++
++        val resolvedPackage = rootNode.packageName?.toString()?.takeIf { it.isNotBlank() }
++            ?: fallbackPackageName.ifBlank { "unknown" }
++
++        val collected = mutableListOf<MacroUiNodeSnapshot>()
++        var visitedCount = 0
++        var hasPasswordField = false
++        val activePathKeys = HashSet<Int>()
++
++        fun traverse(node: AccessibilityNodeInfo, depth: Int) {
++            if (depth > MAX_DEPTH || visitedCount >= MAX_VISITED_NODES) return
++            val key = node.hashCode()
++            if (!activePathKeys.add(key)) return
++            try {
++                visitedCount++
++                val isPassword = node.isPassword
++                if (isPassword) hasPasswordField = true
++
++                val rawText = node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
++                val text = if (isPassword && rawText != null) PASSWORD_MASK else rawText
++                val contentDesc = node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }
++                val isClickable = node.isClickable
++                val isEditable = node.isEditable
++                val isScrollable = node.isScrollable
++
++                val isMeaningful = isClickable || isEditable || isScrollable ||
++                    isPassword || text != null || contentDesc != null
++
++                if (isMeaningful) {
++                    val rect = Rect()
++                    node.getBoundsInScreen(rect)
++                    val shortClass = node.className?.toString()
++                        ?.substringAfterLast('.')
++                        ?.takeIf { it.isNotBlank() } ?: "View"
++                    val shortViewId = node.viewIdResourceName
++                        ?.substringAfter(":id/", missingDelimiterValue = "")
++                        ?.trim()
++                        ?.takeIf { it.isNotEmpty() }
++
++                    collected.add(
++                        MacroUiNodeSnapshot(
++                            id = collected.size,
++                            className = shortClass,
++                            text = text,
++                            contentDescription = contentDesc,
++                            viewId = shortViewId,
++                            isClickable = isClickable,
++                            isEditable = isEditable,
++                            isScrollable = isScrollable,
++                            isPassword = isPassword,
++                            bounds = rect
++                        )
++                    )
++                }
++
++                for (i in 0 until node.childCount) {
++                    if (visitedCount >= MAX_VISITED_NODES) break
++                    val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
++                    try {
++                        traverse(child, depth + 1)
++                    } finally {
++                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
++                            @Suppress("DEPRECATION")
++                            runCatching { child.recycle() }
++                        }
++                    }
++                }
++            } finally {
++                activePathKeys.remove(key)
++            }
++        }
++
++        traverse(rootNode, 0)
++
++        val isEmptyTree = collected.isEmpty()
++        val isSensitive = hasPasswordField || isEmptyTree
++        val reason = when {
++            hasPasswordField -> "Обнаружено поле пароля (isPassword = true)"
++            isEmptyTree -> "Пустое дерево экрана (возможно, FLAG_SECURE)"
++            else -> null
++        }
++
++        return MacroScreenSnapshot(
++            packageName = resolvedPackage,
++            lastEventClass = lastEventClass,
++            timestampMs = timestamp,
++            isSensitive = isSensitive,
++            sensitiveReason = reason,
++            totalVisitedNodes = visitedCount,
++            nodes = collected
++        )
++    }
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/services/AvaAccessibilityService.kt new/app/src/main/java/com/ai/assistance/operit/services/AvaAccessibilityService.kt
+--- a/app/src/main/java/com/ai/assistance/operit/services/AvaAccessibilityService.kt	2026-12-22 08:52:11.398207691 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/services/AvaAccessibilityService.kt	2026-12-22 08:52:11.400207690 +0000
+@@ -3,67 +3,279 @@
+ import android.accessibilityservice.AccessibilityService
+ import android.accessibilityservice.GestureDescription
+ import android.graphics.Path
++import android.graphics.Rect
++import android.os.Build
++import android.os.Bundle
+ import android.view.accessibility.AccessibilityEvent
++import android.view.accessibility.AccessibilityNodeInfo
++import com.ai.assistance.operit.macroexplorer.MacroScreenSnapshot
++import com.ai.assistance.operit.macroexplorer.MacroUiNodeSnapshot
++import com.ai.assistance.operit.macroexplorer.MacroUiTreeParser
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++import kotlin.math.abs
+ 
+ /**
+- * Встроенный сервис специальных возможностей AVA.
+- * Позволяет приложению напрямую отображаться в системном разделе
+- * «Специальные возможности → Скачанные приложения» без внешнего helper-APK.
++ * Встроенный сервис специальных возможностей AVA (с движком Macro Explorer).
+  */
+ class AvaAccessibilityService : AccessibilityService() {
+ 
++    @Volatile private var lastPackageName: String = ""
++    @Volatile private var lastEventClassName: String? = null
++
+     override fun onServiceConnected() {
+         super.onServiceConnected()
+         instance = this
++        _isConnectedFlow.value = true
+     }
+ 
+     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+-        // События обрабатываются по запросу движком автопилота/макросов.
++        event ?: return
++        event.packageName?.toString()?.takeIf { it.isNotBlank() }?.let { lastPackageName = it }
++        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
++            event.className?.toString()?.takeIf { it.isNotBlank() }?.let { lastEventClassName = it }
++        }
+     }
+ 
+-    override fun onInterrupt() {
+-        // Прерывание озвучки/жестов системой.
+-    }
++    override fun onInterrupt() {}
+ 
+     override fun onDestroy() {
+-        if (instance === this) {
+-            instance = null
+-        }
++        if (instance === this) instance = null
++        _isConnectedFlow.value = false
+         super.onDestroy()
+     }
+ 
+     fun performTap(x: Float, y: Float, durationMs: Long = 80L): Boolean {
+         val path = Path().apply { moveTo(x, y) }
+-        val gesture =
+-            GestureDescription.Builder()
+-                .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
+-                .build()
++        val gesture = GestureDescription.Builder()
++            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
++            .build()
+         return dispatchGesture(gesture, null, null)
+     }
+ 
+     fun performSwipe(
+-        startX: Float,
+-        startY: Float,
+-        endX: Float,
+-        endY: Float,
+-        durationMs: Long = 350L
++        startX: Float, startY: Float, endX: Float, endY: Float, durationMs: Long = 350L
+     ): Boolean {
+-        val path = Path().apply {
+-            moveTo(startX, startY)
+-            lineTo(endX, endY)
+-        }
+-        val gesture =
+-            GestureDescription.Builder()
+-                .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
+-                .build()
++        val path = Path().apply { moveTo(startX, startY); lineTo(endX, endY) }
++        val gesture = GestureDescription.Builder()
++            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
++            .build()
+         return dispatchGesture(gesture, null, null)
+     }
+ 
++    private fun captureSnapshot(): MacroScreenSnapshot {
++        val root = runCatching { rootInActiveWindow }.getOrNull()
++        return try {
++            MacroUiTreeParser.parse(root, lastPackageName, lastEventClassName)
++        } finally {
++            recycleIfLegacy(root)
++        }
++    }
++
++    private fun performClickSnapshot(target: MacroUiNodeSnapshot): Boolean {
++        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
++        return try {
++            val match = findNodeByPredicate(root) { node ->
++                val shortId = node.viewIdResourceName?.substringAfter(":id/", "")?.trim().orEmpty()
++                val text = node.text?.toString()?.trim().orEmpty()
++                val desc = node.contentDescription?.toString()?.trim().orEmpty()
++                var score = 0
++                if (target.viewId != null && shortId == target.viewId) score += 120
++                if (target.text != null && text == target.text) score += 100
++                if (target.contentDescription != null && desc == target.contentDescription) score += 100
++                val rect = Rect()
++                node.getBoundsInScreen(rect)
++                val dist = abs(rect.centerX() - target.bounds.centerX()) + abs(rect.centerY() - target.bounds.centerY())
++                if (score > 0 && dist <= 80) score += 40
++                score
++            } ?: return false
++            try { clickSelfOrParent(match) } finally { recycleIfLegacy(match) }
++        } finally {
++            recycleIfLegacy(root)
++        }
++    }
++
++    private fun performClickText(query: String): Boolean {
++        val needle = query.trim()
++        if (needle.isEmpty()) return false
++        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
++        return try {
++            val match = findNodeByPredicate(root) { node ->
++                val t = node.text?.toString()?.trim().orEmpty()
++                val d = node.contentDescription?.toString()?.trim().orEmpty()
++                when {
++                    t.equals(needle, true) || d.equals(needle, true) -> 200
++                    t.contains(needle, true) || d.contains(needle, true) -> 100
++                    else -> 0
++                }
++            } ?: return false
++            try { clickSelfOrParent(match) } finally { recycleIfLegacy(match) }
++        } finally {
++            recycleIfLegacy(root)
++        }
++    }
++
++    private fun performClickViewId(viewIdQuery: String): Boolean {
++        val needle = viewIdQuery.trim().substringAfter(":id/", viewIdQuery.trim())
++        if (needle.isEmpty()) return false
++        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
++        return try {
++            val match = findNodeByPredicate(root) { node ->
++                val full = node.viewIdResourceName?.trim().orEmpty()
++                val short = full.substringAfter(":id/", full)
++                when {
++                    full.equals(viewIdQuery.trim(), true) -> 220
++                    short.equals(needle, true) -> 200
++                    else -> 0
++                }
++            } ?: return false
++            try { clickSelfOrParent(match) } finally { recycleIfLegacy(match) }
++        } finally {
++            recycleIfLegacy(root)
++        }
++    }
++
++    private fun performInputText(viewIdOrHint: String, value: String): Boolean {
++        val needle = viewIdOrHint.trim()
++        val shortNeedle = needle.substringAfter(":id/", needle)
++        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
++        return try {
++            val match = findNodeByPredicate(root) { node ->
++                if (!node.isEditable) return@findNodeByPredicate 0
++                val full = node.viewIdResourceName?.trim().orEmpty()
++                val short = full.substringAfter(":id/", full)
++                val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) node.hintText?.toString()?.trim().orEmpty() else ""
++                val text = node.text?.toString()?.trim().orEmpty()
++                val desc = node.contentDescription?.toString()?.trim().orEmpty()
++                when {
++                    needle.isEmpty() -> 50
++                    full.equals(needle, true) || short.equals(shortNeedle, true) -> 220
++                    hint.equals(needle, true) || desc.equals(needle, true) -> 200
++                    hint.contains(needle, true) || desc.contains(needle, true) -> 120
++                    text.contains(needle, true) -> 90
++                    else -> 0
++                }
++            } ?: return false
++            try {
++                match.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
++                val args = Bundle().apply {
++                    putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
++                }
++                runCatching { match.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
++            } finally {
++                recycleIfLegacy(match)
++            }
++        } finally {
++            recycleIfLegacy(root)
++        }
++    }
++
++    private fun performScrollAction(direction: String): Boolean {
++        val root = runCatching { rootInActiveWindow }.getOrNull() ?: return false
++        val action = when (direction.trim().lowercase()) {
++            "up", "left", "backward", "prev" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
++            else -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
++        }
++        return try {
++            val match = findNodeByPredicate(root) { node ->
++                if (!node.isScrollable) 0 else {
++                    val r = Rect(); node.getBoundsInScreen(r)
++                    (r.width() * r.height()).coerceIn(1, 1_000_000)
++                }
++            } ?: return false
++            try { runCatching { match.performAction(action) }.getOrDefault(false) }
++            finally { recycleIfLegacy(match) }
++        } finally {
++            recycleIfLegacy(root)
++        }
++    }
++
++    private fun findNodeByPredicate(
++        root: AccessibilityNodeInfo,
++        scorer: (AccessibilityNodeInfo) -> Int
++    ): AccessibilityNodeInfo? {
++        var best: AccessibilityNodeInfo? = null
++        var bestScore = 0
++        var visited = 0
++        val active = HashSet<Int>()
++
++        fun dfs(node: AccessibilityNodeInfo, depth: Int) {
++            if (depth > 48 || visited >= 1500) return
++            if (!active.add(node.hashCode())) return
++            try {
++                visited++
++                val s = scorer(node)
++                if (s > 0) {
++                    val total = s + if (node.isClickable) 10 else 0
++                    if (total > bestScore) {
++                        @Suppress("DEPRECATION")
++                        val copy = AccessibilityNodeInfo.obtain(node)
++                        recycleIfLegacy(best)
++                        best = copy
++                        bestScore = total
++                    }
++                }
++                for (i in 0 until node.childCount) {
++                    if (visited >= 1500) break
++                    val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
++                    try { dfs(child, depth + 1) } finally { recycleIfLegacy(child) }
++                }
++            } finally {
++                active.remove(node.hashCode())
++            }
++        }
++        dfs(root, 0)
++        return best
++    }
++
++    private fun clickSelfOrParent(node: AccessibilityNodeInfo): Boolean {
++        if (node.isClickable && node.isEnabled) {
++            return runCatching { node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
++        }
++        var current = node.parent
++        var hops = 0
++        while (current != null && hops < 5) {
++            val next = current.parent
++            try {
++                if (current.isClickable && current.isEnabled) {
++                    val ok = runCatching { current.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
++                    recycleIfLegacy(next)
++                    return ok
++                }
++            } finally {
++                recycleIfLegacy(current)
++            }
++            current = next
++            hops++
++        }
++        recycleIfLegacy(current)
++        return false
++    }
++
++    private fun recycleIfLegacy(node: AccessibilityNodeInfo?) {
++        if (node != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
++            @Suppress("DEPRECATION")
++            runCatching { node.recycle() }
++        }
++    }
++
+     companion object {
+         @Volatile
+         var instance: AvaAccessibilityService? = null
+             private set
+ 
++        private val _isConnectedFlow = MutableStateFlow(false)
++        val isConnectedFlow: StateFlow<Boolean> = _isConnectedFlow.asStateFlow()
++
+         fun isEnabled(): Boolean = instance != null
++        fun captureScreenSnapshot(): MacroScreenSnapshot? = instance?.captureSnapshot()
++        fun clickBySnapshot(target: MacroUiNodeSnapshot): Boolean = instance?.performClickSnapshot(target) ?: false
++        fun clickByText(text: String): Boolean = instance?.performClickText(text) ?: false
++        fun clickByViewId(viewId: String): Boolean = instance?.performClickViewId(viewId) ?: false
++        fun inputText(viewIdOrHint: String, value: String): Boolean = instance?.performInputText(viewIdOrHint, value) ?: false
++        fun scroll(direction: String): Boolean = instance?.performScrollAction(direction) ?: false
++        fun performBackAction(): Boolean =
++            instance?.runCatching { performGlobalAction(GLOBAL_ACTION_BACK) }?.getOrDefault(false) ?: false
+     }
+ }
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt new/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt	2026-12-22 08:52:11.399207691 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt	2026-12-22 08:52:11.400207690 +0000
+@@ -119,6 +119,9 @@
+ import com.ai.assistance.operit.core.tools.agent.AvaMacroRecorder
+ import com.ai.assistance.operit.data.model.ChatMessage
+ import com.ai.assistance.operit.data.model.PromptFunctionType
++import com.ai.assistance.operit.macroexplorer.MacroExplorerStore
++import com.ai.assistance.operit.macroexplorer.MacroOverlayController
++import com.ai.assistance.operit.macroexplorer.MacroStepRunner
+ import kotlinx.coroutines.launch
+ import kotlin.math.PI
+ import kotlin.math.sin
+@@ -233,10 +236,17 @@
+                     .orEmpty()
+                 liveTranscript = ""
+                 if (spoken.isNotEmpty()) {
+-                    onUserMessageChange(TextFieldValue(spoken))
+                     scope.launch {
+-                        delay(80)
+-                        onSendMessage(PromptFunctionType.CHAT)
++                        val matchedMacro = MacroExplorerStore.findByVoiceTrigger(context, spoken)
++                        if (matchedMacro != null) {
++                            val runner = MacroStepRunner(context, MacroOverlayController(context))
++                            val res = runner.run(matchedMacro.title, matchedMacro.stepsJson)
++                            Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
++                        } else {
++                            onUserMessageChange(TextFieldValue(spoken))
++                            delay(80)
++                            onSendMessage(PromptFunctionType.CHAT)
++                        }
+                     }
+                 }
+             }
+@@ -355,23 +365,17 @@
+                     )
+                 )
+     ) {
+-        // 1. Полноэкранный слой аватара (Edge-to-Edge, существующий ExoPlayer2 Mp4Renderer)
+-        if (!avatarLoadFailed) {
+-            Mp4Renderer(
+-                modifier = Modifier.fillMaxSize(),
+-                model = avaModel,
+-                controller = avaController,
+-                onError = { avatarLoadFailed = true }
++        // 1. Лёгкая анимированная сфера Jarvis (вместо MP4/3D-аватара)
++        Box(
++            modifier = Modifier.fillMaxSize(),
++            contentAlignment = Alignment.Center
++        ) {
++            AvaJarvisCoreOrb(
++                isActive = isActive,
++                isSpeaking = isSpeaking,
++                isListening = isVoiceListening,
++                modifier = Modifier.size(230.dp)
+             )
+-        } else {
+-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+-                Icon(
+-                    imageVector = Icons.Rounded.GraphicEq,
+-                    contentDescription = null,
+-                    tint = AvaCyanGlow.copy(alpha = 0.6f),
+-                    modifier = Modifier.size(96.dp)
+-                )
+-            }
+         }
+ 
+         // Мягкая виньетка сверху и снизу для читаемости стеклянных виджетов
+@@ -1185,3 +1189,84 @@
+         }
+     }
+ }
++
++
++@Composable
++private fun AvaJarvisCoreOrb(
++    isActive: Boolean,
++    isSpeaking: Boolean,
++    isListening: Boolean,
++    modifier: Modifier = Modifier
++) {
++    val transition = rememberInfiniteTransition(label = "jarvisOrb")
++    val angle by transition.animateFloat(
++        initialValue = 0f,
++        targetValue = 360f,
++        animationSpec = infiniteRepeatable(
++            animation = tween(if (isActive) 4500 else 11000, easing = LinearEasing),
++            repeatMode = RepeatMode.Restart
++        ),
++        label = "jarvisOrbAngle"
++    )
++    val pulse by transition.animateFloat(
++        initialValue = 0.90f,
++        targetValue = if (isSpeaking || isListening) 1.12f else 1.02f,
++        animationSpec = infiniteRepeatable(
++            animation = tween(if (isActive) 900 else 2200, easing = LinearEasing),
++            repeatMode = RepeatMode.Reverse
++        ),
++        label = "jarvisOrbPulse"
++    )
++
++    val coreColor = when {
++        isListening -> AvaGoldGlow
++        isSpeaking -> AvaCyanGlow
++        isActive -> AvaPurpleAccent
++        else -> AvaCyanGlow.copy(alpha = 0.72f)
++    }
++
++    Canvas(modifier = modifier) {
++        val r = (size.minDimension / 2f) * pulse
++        val center = androidx.compose.ui.geometry.Offset(size.width / 2f, size.height / 2f)
++
++        drawCircle(
++            brush = Brush.radialGradient(
++                colors = listOf(coreColor.copy(alpha = 0.36f), coreColor.copy(alpha = 0.08f), Color.Transparent),
++                center = center,
++                radius = r * 1.15f
++            ),
++            radius = r * 1.15f,
++            center = center
++        )
++
++        drawArc(
++            color = AvaCyanGlow.copy(alpha = if (isActive) 0.85f else 0.45f),
++            startAngle = angle,
++            sweepAngle = 220f,
++            useCenter = false,
++            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round),
++            topLeft = androidx.compose.ui.geometry.Offset(center.x - r * 0.78f, center.y - r * 0.78f),
++            size = androidx.compose.ui.geometry.Size(r * 1.56f, r * 1.56f)
++        )
++
++        drawArc(
++            color = AvaGoldGlow.copy(alpha = if (isActive) 0.9f else 0.5f),
++            startAngle = -angle * 1.25f,
++            sweepAngle = 150f,
++            useCenter = false,
++            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
++            topLeft = androidx.compose.ui.geometry.Offset(center.x - r * 0.58f, center.y - r * 0.58f),
++            size = androidx.compose.ui.geometry.Size(r * 1.16f, r * 1.16f)
++        )
++
++        drawCircle(
++            brush = Brush.radialGradient(
++                colors = listOf(Color.White.copy(alpha = 0.85f), coreColor, Color(0xFF0A1426)),
++                center = center,
++                radius = r * 0.34f
++            ),
++            radius = r * 0.34f,
++            center = center
++        )
++    }
++}
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt new/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt	2026-12-22 08:52:11.399207691 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt	2026-12-22 08:52:11.400207690 +0000
+@@ -97,6 +97,7 @@
+ import com.ai.assistance.operit.core.tools.agent.AvaAutopilotStateHolder
+ import com.ai.assistance.operit.core.tools.agent.AvaMacroRecorder
+ import com.ai.assistance.operit.core.tools.agent.AvaMacroRunner
++import com.ai.assistance.operit.macroexplorer.MacroExplorerDialog
+ import androidx.compose.material.icons.filled.Delete
+ import androidx.compose.material.icons.filled.FiberManualRecord
+ import androidx.compose.material.icons.filled.PlayArrow
+@@ -158,6 +159,7 @@
+     var providerType by remember { mutableStateOf(ApiProviderType.OPENAI_GENERIC) }
+     var showApiKey by remember { mutableStateOf(false) }
+     var brainExpanded by remember { mutableStateOf(false) }
++    var showMacroExplorerDialog by remember { mutableStateOf(false) }
+ 
+     var workflowCount by remember { mutableIntStateOf(0) }
+     val macroDao = remember { AppDatabase.getDatabase(context).avaMacroDao() }
+@@ -526,6 +528,16 @@
+                     )
+                 }
+                 OutlinedButton(
++                    onClick = { showMacroExplorerDialog = true },
++                    modifier = Modifier.fillMaxWidth()
++                ) {
++                    Text(
++                        text = "Сканер и макросы (Macro Explorer)",
++                        maxLines = 1,
++                        overflow = TextOverflow.Ellipsis
++                    )
++                }
++                OutlinedButton(
+                     onClick = navigateToWorkflow,
+                     modifier = Modifier.fillMaxWidth()
+                 ) {
+@@ -611,6 +623,9 @@
+ 
+         Spacer(modifier = Modifier.height(20.dp))
+     }
++    if (showMacroExplorerDialog) {
++        MacroExplorerDialog(onDismiss = { showMacroExplorerDialog = false })
++    }
+     }
+ }
+ 
