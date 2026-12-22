@@ -97,6 +97,7 @@ import com.ai.assistance.operit.data.db.AppDatabase
 import com.ai.assistance.operit.core.tools.agent.AvaAutopilotStateHolder
 import com.ai.assistance.operit.core.tools.agent.AvaMacroRecorder
 import com.ai.assistance.operit.core.tools.agent.AvaMacroRunner
+import com.ai.assistance.operit.macroexplorer.AvaFastChatPrefs
 import com.ai.assistance.operit.macroexplorer.MacroExplorerDialog
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FiberManualRecord
@@ -169,6 +170,7 @@ fun SettingsScreen(
     val ttsType by speechPrefs.ttsServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_TTS_SERVICE_TYPE)
     val sttType by speechPrefs.sttServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_STT_SERVICE_TYPE)
     val autoReadEnabled by apiPrefs.enableAutoReadFlow.collectAsState(initial = ApiPreferences.DEFAULT_ENABLE_AUTO_READ)
+    val fastResponseEnabled by AvaFastChatPrefs.fastResponseEnabled.collectAsState()
 
     // Live permissions state
     var accessibilityEnabled by remember { mutableStateOf(false) }
@@ -202,6 +204,7 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) {
+        AvaFastChatPrefs.ensureLoaded(context)
         accessibilityEnabled = AvaAccessibilityService.isEnabled() || UIHierarchyManager.isAccessibilityServiceEnabled(context)
         val cfgId = functionalConfigManager.getConfigIdForFunction(FunctionType.CHAT)
         activeConfigId = cfgId
@@ -262,7 +265,8 @@ fun SettingsScreen(
             title = stringResource(R.string.ava_card_brain_title),
             subtitle =
                 if (modelName.isNotBlank()) {
-                    "$modelName • ${providerType.name}"
+                    val modeTag = if (fastResponseEnabled) " • Быстрый" else " • Глубокий"
+                    "$modelName • ${providerType.name}$modeTag"
                 } else {
                     stringResource(R.string.ava_card_brain_desc)
                 },
@@ -277,6 +281,35 @@ fun SettingsScreen(
             },
             onHeaderClick = { brainExpanded = !brainExpanded }
         ) {
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Быстрый ответ (без долгих размышлений)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFF5F7FA),
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = "Отключает thinking/reasoning и тяжёлые инструменты в обычном чате",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB6C2D9)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = fastResponseEnabled,
+                    onCheckedChange = { enabled ->
+                        AvaFastChatPrefs.setFastResponseEnabled(context, enabled)
+                    }
+                )
+            }
             AnimatedVisibility(visible = brainExpanded) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),

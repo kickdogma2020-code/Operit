@@ -27,7 +27,10 @@ object MacroExplorerStore {
     val macros: StateFlow<List<SavedMacroRecord>> = _macros.asStateFlow()
 
     private val _nodes = MutableStateFlow<List<ScreenNodeRecord>>(emptyList())
+    val nodes: StateFlow<List<ScreenNodeRecord>> = _nodes.asStateFlow()
+
     private val _edges = MutableStateFlow<List<UiEdgeRecord>>(emptyList())
+    val edges: StateFlow<List<UiEdgeRecord>> = _edges.asStateFlow()
 
     @Volatile
     private var loaded = false
@@ -92,6 +95,24 @@ object MacroExplorerStore {
         writeMacros(File(storeDir(context), MACROS_FILE), updated)
     }
 
+    suspend fun approveMacro(context: Context, id: Long): Boolean = withContext(Dispatchers.IO) {
+        ensureLoaded(context)
+        var changed = false
+        val updated = _macros.value.map { macro ->
+            if (macro.id == id && macro.isDraft) {
+                changed = true
+                macro.copy(isDraft = false)
+            } else {
+                macro
+            }
+        }
+        if (changed) {
+            _macros.value = updated
+            writeMacros(File(storeDir(context), MACROS_FILE), updated)
+        }
+        changed
+    }
+
     suspend fun findByVoiceTrigger(context: Context, spokenText: String): SavedMacroRecord? {
         ensureLoaded(context)
         val needle = spokenText.trim().lowercase()
@@ -133,6 +154,12 @@ object MacroExplorerStore {
             writeGraph(File(storeDir(context), GRAPH_FILE), _nodes.value, updated)
             true
         }
+
+    fun getNodesFor(packageName: String): List<ScreenNodeRecord> =
+        _nodes.value.filter { it.packageName == packageName }
+
+    fun getEdgesFor(packageName: String): List<UiEdgeRecord> =
+        _edges.value.filter { it.packageName == packageName }
 
     fun countNodesFor(packageName: String): Int =
         _nodes.value.count { it.packageName == packageName }

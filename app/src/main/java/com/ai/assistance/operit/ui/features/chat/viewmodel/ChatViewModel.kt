@@ -94,6 +94,7 @@ import com.ai.assistance.operit.services.EmptyChatServiceUiBridge
 import com.ai.assistance.operit.ui.features.chat.util.MessageImageGenerator
 import com.ai.assistance.operit.ui.features.chat.components.CharacterSelectorTarget
 import com.ai.assistance.operit.ui.features.chat.components.style.input.common.PendingQueueMessageItem
+import com.ai.assistance.operit.macroexplorer.AvaFastChatPrefs
 enum class ChatHistoryDisplayMode {
     BY_CHARACTER_CARD,
     BY_FOLDER,
@@ -208,6 +209,12 @@ class ChatViewModel(private val context: Context) : ViewModel() {
 
     private val _shouldShowConfigDialog = MutableStateFlow(false)
     val shouldShowConfigDialog: StateFlow<Boolean> = _shouldShowConfigDialog.asStateFlow()
+
+    // Быстрый путь обычного чата (без изменения ApiConfigDelegate / Room)
+    private val _isAutopilotModeActive = MutableStateFlow(false)
+    private var savedToolsStateBeforeFastChat: Boolean? = null
+    private var savedMemoryAutoUpdateBeforeFastChat: Boolean? = null
+    private var savedThinkingStateBeforeFastChat: Boolean? = null
 
     val featureToggles: StateFlow<Map<String, Boolean>> by lazy { apiConfigDelegate.featureToggles }
     val keepScreenOn: StateFlow<Boolean> by lazy { apiConfigDelegate.keepScreenOn }
@@ -448,6 +455,28 @@ class ChatViewModel(private val context: Context) : ViewModel() {
                 _shouldShowConfigDialog.value = shouldShow
             }
         }
+
+        // Реактивная синхронизация быстрого режима и компактного контекста
+        AvaFastChatPrefs.ensureLoaded(context)
+        viewModelScope.launch {
+            combine(
+                isApiConfigInitialized,
+                _isAutopilotModeActive,
+                AvaFastChatPrefs.fastResponseEnabled,
+                AvaFastChatPrefs.compactContextEnabled
+            ) { initialized, autopilotActive, fastEnabled, compactEnabled ->
+                if (!initialized) null else Triple(autopilotActive, fastEnabled, compactEnabled)
+            }.collect { triple ->
+                if (triple != null) {
+                    val (autopilotActive, fastEnabled, compactEnabled) = triple
+                    applyFastChatConfig(
+                        isAutopilotMode = autopilotActive,
+                        fastResponseEnabled = fastEnabled,
+                        compactContextEnabled = compactEnabled
+                    )
+                }
+            }
+        }
     }
 
     private fun initializeDelegates() {
@@ -654,6 +683,81 @@ class ChatViewModel(private val context: Context) : ViewModel() {
 
     fun toggleDisableUserPreferenceDescription() {
         apiConfigDelegate.toggleDisableUserPreferenceDescription()
+    }
+
+    private var lastAppliedFastChatKey: Triple<Boolean, Boolean, Boolean>? = null
+
+    fun setAutopilotModeActive(enabled: Boolean) {
+        _isAutopilotModeActive.value = enabled
+    }
+
+    private fun applyFastChatConfig(
+        isAutopilotMode: Boolean,
+        fastResponseEnabled: Boolean,
+        compactContextEnabled: Boolean
+    ) {
+        val currentKey = Triple(isAutopilotMode, fastResponseEnabled, compactContextEnabled)
+        if (currentKey == lastAppliedFastChatKey) return
+        lastAppliedFastChatKey = currentKey
+
+        // Для обычного чата всегда держим стриминг включённым, чтобы ответ появлялся по чанкам
+        if (!isAutopilotMode && apiConfigDelegate.disableStreamOutput.value) {
+            apiConfigDelegate.toggleDisableStreamOutput()
+        }
+
+        if (!isAutopilotMode && fastResponseEnabled) {
+            if (savedThinkingStateBeforeFastChat == null) {
+                savedThinkingStateBeforeFastChat = apiConfigDelegate.enableThinkingMode.value
+            }
+            if (apiConfigDelegate.enableThinkingMode.value) {
+                apiConfigDelegate.toggleThinkingMode()
+            }
+        } else {
+            val restoreThinking = savedThinkingStateBeforeFastChat
+            if (restoreThinking != null && apiConfigDelegate.enableThinkingMode.value != restoreThinking) {
+                apiConfigDelegate.toggleThinkingMode()
+            }
+            if (!isAutopilotMode && !fastResponseEnabled) {
+                savedThinkingStateBeforeFastChat = null
+            }
+        }
+
+        if (!isAutopilotMode && compactContextEnabled) {
+            if (savedToolsStateBeforeFastChat == null) {
+                savedToolsStateBeforeFastChat = apiConfigDelegate.enableTools.value
+            }
+            if (apiConfigDelegate.enableTools.value) {
+                apiConfigDelegate.toggleTools()
+            }
+            if (savedMemoryAutoUpdateBeforeFastChat == null) {
+                savedMemoryAutoUpdateBeforeFastChat = apiConfigDelegate.enableMemoryAutoUpdate.value
+            }
+            if (apiConfigDelegate.enableMemoryAutoUpdate.value) {
+                apiConfigDelegate.toggleMemoryAutoUpdate()
+            }
+        } else if (isAutopilotMode) {
+            // В режиме автопилота инструменты экрана обязательно включены
+            if (!apiConfigDelegate.enableTools.value) {
+                apiConfigDelegate.toggleTools()
+            }
+            val restoreMemory = savedMemoryAutoUpdateBeforeFastChat
+            if (restoreMemory != null && apiConfigDelegate.enableMemoryAutoUpdate.value != restoreMemory) {
+                apiConfigDelegate.toggleMemoryAutoUpdate()
+            }
+            savedToolsStateBeforeFastChat = null
+            savedMemoryAutoUpdateBeforeFastChat = null
+        } else {
+            val restoreTools = savedToolsStateBeforeFastChat
+            if (restoreTools != null && apiConfigDelegate.enableTools.value != restoreTools) {
+                apiConfigDelegate.toggleTools()
+            }
+            val restoreMemory = savedMemoryAutoUpdateBeforeFastChat
+            if (restoreMemory != null && apiConfigDelegate.enableMemoryAutoUpdate.value != restoreMemory) {
+                apiConfigDelegate.toggleMemoryAutoUpdate()
+            }
+            savedToolsStateBeforeFastChat = null
+            savedMemoryAutoUpdateBeforeFastChat = null
+        }
     }
 
     // 聊天历史相关方法
@@ -1484,6 +1588,25 @@ class ChatViewModel(private val context: Context) : ViewModel() {
             promptFunctionType = promptFunctionType,
             chatIdOverride = chatId,
             messageTextOverride = text,
+        )
+    }
+
+    /**
+     * Быстрый путь отправки из AvaJarvisHomeView:
+     * синхронизирует режим инструментов/размышлений с isAutopilotMode
+     * и отправляет текст без ожидания обновления StateFlow поля ввода.
+     */
+    fun sendFastChatMessage(
+        text: String? = null,
+        promptFunctionType: PromptFunctionType = PromptFunctionType.CHAT,
+        isAutopilotMode: Boolean = false
+    ) {
+        setAutopilotModeActive(isAutopilotMode)
+        hideMentionSuggestionPanel()
+        messageCoordinationDelegate.sendUserMessage(
+            promptFunctionType = promptFunctionType,
+            preferActiveRoleCard = true,
+            messageTextOverride = text?.trim()?.takeIf { it.isNotEmpty() }
         )
     }
 

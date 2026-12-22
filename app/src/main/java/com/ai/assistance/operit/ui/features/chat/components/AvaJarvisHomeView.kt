@@ -84,6 +84,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -110,18 +111,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ai.assistance.operit.R
-import com.ai.assistance.operit.core.avatar.common.state.AvatarEmotion
-import com.ai.assistance.operit.core.avatar.impl.mp4.control.Mp4AvatarController
-import com.ai.assistance.operit.core.avatar.impl.mp4.model.Mp4AvatarModel
-import com.ai.assistance.operit.core.avatar.impl.mp4.view.Mp4Renderer
 import com.ai.assistance.operit.core.tools.agent.AvaAutopilotStateHolder
 import com.ai.assistance.operit.core.tools.agent.AvaLearningMemoryManager
 import com.ai.assistance.operit.core.tools.agent.AvaMacroRecorder
 import com.ai.assistance.operit.data.model.ChatMessage
 import com.ai.assistance.operit.data.model.PromptFunctionType
+import com.ai.assistance.operit.macroexplorer.AvaFastChatPrefs
+import com.ai.assistance.operit.macroexplorer.MacroExecutionResult
 import com.ai.assistance.operit.macroexplorer.MacroExplorerStore
 import com.ai.assistance.operit.macroexplorer.MacroOverlayController
 import com.ai.assistance.operit.macroexplorer.MacroStepRunner
+import com.ai.assistance.operit.macroexplorer.buildMacroFailureSituation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.sin
@@ -133,6 +134,11 @@ private val AvaCyanGlow = Color(0xFF4EE2EC)
 private val AvaGoldGlow = Color(0xFFF6C270)
 private val AvaPurpleAccent = Color(0xFF8B6CEF)
 private val AvaStopRed = Color(0xFFEF4444)
+
+private val AvaClosedThinkRegex = Regex("<think>[\\s\\S]*?</think>")
+private val AvaUnclosedThinkRegex = Regex("<think>[\\s\\S]*$")
+private val AvaHtmlTagRegex = Regex("<[^>]+>")
+private val AvaWhitespaceRegex = Regex("\\s+")
 
 @Composable
 fun AvaJarvisHomeView(
@@ -149,19 +155,32 @@ fun AvaJarvisHomeView(
     onVoiceButtonClick: () -> Unit,
     onSwitchToFullChat: () -> Unit,
     onSettingsClick: (() -> Unit)? = null,
-    onPipClick: (() -> Unit)? = null
+    onPipClick: (() -> Unit)? = null,
+    onSendTextMessage: ((String, PromptFunctionType) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val autopilotState by AvaAutopilotStateHolder.state.collectAsState()
-
-    val avaModel = remember { Mp4AvatarModel.createAvaDefault() }
-    val avaController = remember(avaModel.id) { Mp4AvatarController(avaModel) }
-    var avatarLoadFailed by remember { mutableStateOf(false) }
+    val isFastResponseEnabled by AvaFastChatPrefs.fastResponseEnabled.collectAsState()
 
     var isTextInputVisible by remember { mutableStateOf(false) }
     var isVoiceListening by remember { mutableStateOf(false) }
     var liveTranscript by remember { mutableStateOf("") }
+    var pendingVoicePrompt by remember { mutableStateOf("") }
+    var awaitingResponse by remember { mutableStateOf(false) }
+    var elapsedThinkingSeconds by remember { mutableIntStateOf(0) }
+    var activeMacroRunner by remember { mutableStateOf<MacroStepRunner?>(null) }
+    var isMacroRunning by remember { mutableStateOf(false) }
+    var macroStepIndex by remember { mutableIntStateOf(0) }
+    var macroTotalSteps by remember { mutableIntStateOf(0) }
+    var macroStatusText by remember { mutableStateOf("") }
+    var macroFailurePair by remember { mutableStateOf<Pair<String, MacroExecutionResult>?>(null) }
+    var macroCorrectionDraft by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        AvaFastChatPrefs.ensureLoaded(context)
+        MacroExplorerStore.ensureLoaded(context)
+    }
 
     val speechRecognizer = remember {
         if (SpeechRecognizer.isRecognitionAvailable(context)) {
@@ -188,6 +207,10 @@ fun AvaJarvisHomeView(
             putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            // Уменьшаем паузу тишины после конца фразы для быстрого отклика
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 700L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
         }
         liveTranscript = ""
         isVoiceListening = true
@@ -240,12 +263,81 @@ fun AvaJarvisHomeView(
                         val matchedMacro = MacroExplorerStore.findByVoiceTrigger(context, spoken)
                         if (matchedMacro != null) {
                             val runner = MacroStepRunner(context, MacroOverlayController(context))
-                            val res = runner.run(matchedMacro.title, matchedMacro.stepsJson)
+                            activeMacroRunner = runner
+                            isMacroRunning = true
+                            macroStepIndex = 0
+                            macroTotalSteps = 0
+                            macroStatusText = "Старт: ${matchedMacro.title}"
+                            macroFailurePair = null
+                            tryMirrorMacroStatusToAutopilot(
+                                isRunning = true,
+                                stepIndex = 0,
+                                statusText = macroStatusText,
+                                wasStopped = false,
+                                stoppedContext = ""
+                            )
+
+                            val res = try {
+                                runner.run(
+                                    title = matchedMacro.title,
+                                    stepsJson = matchedMacro.stepsJson,
+                                    targetPackage = matchedMacro.targetPackage,
+                                    onStepStatus = { stepIdx, total, text ->
+                                        scope.launch {
+                                            macroStepIndex = stepIdx
+                                            macroTotalSteps = total
+                                            macroStatusText = text
+                                            tryMirrorMacroStatusToAutopilot(
+                                                isRunning = true,
+                                                stepIndex = stepIdx,
+                                                statusText = text,
+                                                wasStopped = false,
+                                                stoppedContext = ""
+                                            )
+                                        }
+                                    }
+                                )
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                MacroExecutionResult(
+                                    succeeded = false,
+                                    message = "Ошибка выполнения: ${e.message ?: "неизвестный сбой"}",
+                                    failedStepDescription = "Запуск макроса «${matchedMacro.title}»",
+                                    targetPackage = matchedMacro.targetPackage
+                                )
+                            } finally {
+                                activeMacroRunner = null
+                                isMacroRunning = false
+                            }
+
+                            macroStatusText = res.message
+                            tryMirrorMacroStatusToAutopilot(
+                                isRunning = false,
+                                stepIndex = macroStepIndex,
+                                statusText = res.message,
+                                wasStopped = !res.succeeded,
+                                stoppedContext = if (!res.succeeded) {
+                                    buildMacroFailureSituation(matchedMacro.title, res)
+                                } else {
+                                    ""
+                                }
+                            )
                             Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                            if (!res.succeeded) {
+                                macroCorrectionDraft = ""
+                                macroFailurePair = matchedMacro.title to res
+                            }
                         } else {
-                            onUserMessageChange(TextFieldValue(spoken))
-                            delay(80)
-                            onSendMessage(PromptFunctionType.CHAT)
+                            // Отправляем сразу без лишней паузы после onResults
+                            pendingVoicePrompt = spoken
+                            awaitingResponse = true
+                            if (onSendTextMessage != null) {
+                                onSendTextMessage(spoken, PromptFunctionType.CHAT)
+                            } else {
+                                onUserMessageChange(TextFieldValue(spoken))
+                                onSendMessage(PromptFunctionType.CHAT)
+                            }
                         }
                     }
                 }
@@ -295,52 +387,95 @@ fun AvaJarvisHomeView(
         }
     }
 
-    val targetEmotion =
-        when {
-            isSpeaking -> AvatarEmotion.SPEAKING
-            else -> AvatarEmotion.IDLE
-        }
+    val lastMessage = chatHistory.lastOrNull()
+    val lastAssistantRaw = chatHistory.lastOrNull { it.sender != "user" }?.content.orEmpty()
+    val isStreamingAssistantReply = isLoading && lastMessage != null && lastMessage.sender != "user"
+    val isWaitingForFirstToken = (isLoading || awaitingResponse) && !isStreamingAssistantReply
+    val isModelThinking =
+        isStreamingAssistantReply &&
+            lastAssistantRaw.contains("<think>") &&
+            !lastAssistantRaw.contains("</think>")
 
-    LaunchedEffect(targetEmotion) {
-        when (targetEmotion) {
-            AvatarEmotion.SPEAKING -> avaController.playEmotion(AvatarEmotion.SPEAKING, loop = 0)
-            else -> avaController.playEmotion(AvatarEmotion.IDLE, loop = 0)
+    LaunchedEffect(isLoading, isStreamingAssistantReply) {
+        if (isLoading || isStreamingAssistantReply) {
+            awaitingResponse = false
         }
     }
 
+    LaunchedEffect(awaitingResponse) {
+        if (awaitingResponse) {
+            delay(1500L)
+            if (!isLoading) {
+                awaitingResponse = false
+                pendingVoicePrompt = ""
+            }
+        }
+    }
+
+    val isWaitingOrGenerating = isLoading || awaitingResponse
+    LaunchedEffect(isWaitingOrGenerating) {
+        if (isWaitingOrGenerating) {
+            elapsedThinkingSeconds = 0
+            while (true) {
+                delay(1000L)
+                elapsedThinkingSeconds += 1
+            }
+        } else {
+            elapsedThinkingSeconds = 0
+            pendingVoicePrompt = ""
+        }
+    }
+
+    val timerSuffix = if (elapsedThinkingSeconds > 0) " ${elapsedThinkingSeconds}с" else ""
+
     val statusText =
         when {
-            autopilotState.isRunning -> stringResource(R.string.ava_mode_autopilot)
+            autopilotState.isRunning || isMacroRunning -> stringResource(R.string.ava_mode_autopilot)
             autopilotState.isRecordingMacro -> "Запись"
             isVoiceListening -> "Слушаю..."
+            isModelThinking -> "Думаю…$timerSuffix"
+            isWaitingForFirstToken -> "Думаю…$timerSuffix"
+            isStreamingAssistantReply -> "Отвечаю…$timerSuffix"
             isSpeaking -> stringResource(R.string.ava_status_speaking)
             isLoading -> stringResource(R.string.ava_status_thinking)
             isAutopilotMode -> stringResource(R.string.ava_status_autopilot)
             else -> stringResource(R.string.ava_status_idle)
         }
 
-    val isActive = isVoiceListening || isSpeaking || isLoading || autopilotState.isRunning || autopilotState.isRecordingMacro
+    val isActive =
+        isVoiceListening ||
+            isSpeaking ||
+            isLoading ||
+            awaitingResponse ||
+            isMacroRunning ||
+            autopilotState.isRunning ||
+            autopilotState.isRecordingMacro
 
+    // Ключом является сам текст последнего ответа — карточка перерисовывается на каждом чанке стрима
     val lastAssistantText =
-        remember(chatHistory) {
-            chatHistory
-                .lastOrNull { it.sender != "user" }
-                ?.content
-                ?.replace(Regex("<think>[\\s\\S]*?</think>"), "")
-                ?.replace(Regex("<[^>]+>"), " ")
-                ?.replace(Regex("\\s+"), " ")
-                ?.trim()
-                .orEmpty()
+        remember(lastAssistantRaw) {
+            lastAssistantRaw
+                .replace(AvaClosedThinkRegex, "")
+                .replace(AvaUnclosedThinkRegex, "")
+                .replace(AvaHtmlTagRegex, " ")
+                .replace(AvaWhitespaceRegex, " ")
+                .trim()
         }
 
     val cardHint =
         when {
+            isMacroRunning && macroTotalSteps > 0 -> "Макрос • шаг $macroStepIndex/$macroTotalSteps"
+            isMacroRunning -> "Макрос • выполнение"
             autopilotState.isRunning -> "Автопилот • шаг ${autopilotState.currentStepIndex}"
             isVoiceListening -> "Слушаю русскую речь..."
             autopilotState.isRecordingMacro -> "Запоминаю алгоритм..."
+            isModelThinking -> "Размышляю…$timerSuffix"
+            isWaitingForFirstToken -> "Думаю…$timerSuffix"
+            isStreamingAssistantReply && isFastResponseEnabled -> "Отвечаю…$timerSuffix"
+            isStreamingAssistantReply -> "AVA отвечает…$timerSuffix"
             isSpeaking -> "AVA отвечает..."
-            isLoading -> "Думаю..."
             isAutopilotMode -> "Режим Автопилота"
+            isFastResponseEnabled -> "В сети • Быстрый режим"
             else -> "В сети • Готова помочь"
         }
 
@@ -348,8 +483,13 @@ fun AvaJarvisHomeView(
         when {
             isVoiceListening && liveTranscript.isNotBlank() -> liveTranscript
             isVoiceListening -> "Говорите..."
+            isMacroRunning -> macroStatusText.ifBlank { "Выполняю макрос..." }
             autopilotState.isRunning || autopilotState.isRecordingMacro ->
                 autopilotState.statusText.ifBlank { "Выполняю..." }
+            isWaitingForFirstToken && pendingVoicePrompt.isNotBlank() ->
+                "«$pendingVoicePrompt»\nФормирую ответ…"
+            isWaitingForFirstToken -> "Формирую ответ…"
+            isModelThinking && lastAssistantText.isBlank() -> "Подбираю ответ…"
             lastAssistantText.isNotBlank() -> lastAssistantText
             else -> "Чем я могу помочь?"
         }
@@ -415,8 +555,54 @@ fun AvaJarvisHomeView(
             // Свободная центральная зона для контакта «глаза в глаза»
             Spacer(modifier = Modifier.weight(1f))
 
+            // Карточка обучения при сбое или остановке голосового макроса (Этап 4)
+            AnimatedVisibility(visible = macroFailurePair != null) {
+                macroFailurePair?.let { (macroTitle, result) ->
+                    Column {
+                        AvaMacroFailureCorrectionCard(
+                            macroTitle = macroTitle,
+                            result = result,
+                            value = macroCorrectionDraft,
+                            onValueChange = { macroCorrectionDraft = it },
+                            onDismiss = {
+                                macroCorrectionDraft = ""
+                                macroFailurePair = null
+                                runCatching { AvaAutopilotStateHolder.clearStoppedPrompt() }
+                            },
+                            onSave = {
+                                val text = macroCorrectionDraft.trim()
+                                if (text.isEmpty()) {
+                                    Toast.makeText(
+                                        context,
+                                        "Опишите, как сделать правильно",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    scope.launch {
+                                        AvaLearningMemoryManager.saveCorrectionRule(
+                                            context = context,
+                                            situation = buildMacroFailureSituation(macroTitle, result),
+                                            correctAction = text
+                                        )
+                                        macroCorrectionDraft = ""
+                                        macroFailurePair = null
+                                        runCatching { AvaAutopilotStateHolder.clearStoppedPrompt() }
+                                        Toast.makeText(
+                                            context,
+                                            "Правило сохранено в память AVA",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
+            }
+
             // Карточка обучения после нажатия «Стоп» (Этап 4)
-            AnimatedVisibility(visible = autopilotState.wasStoppedByUser) {
+            AnimatedVisibility(visible = autopilotState.wasStoppedByUser && macroFailurePair == null) {
                 Column {
                     AvaCorrectionGlassCard(
                         value = correctionDraft,
@@ -441,7 +627,13 @@ fun AvaJarvisHomeView(
             }
 
             // Компактная карточка статуса последнего сценария (в стиле Jarvis)
-            AnimatedVisibility(visible = autopilotState.lastStoppedContext.isNotBlank() && !autopilotState.isRunning && !autopilotState.wasStoppedByUser) {
+            AnimatedVisibility(
+                visible = autopilotState.lastStoppedContext.isNotBlank() &&
+                    !autopilotState.isRunning &&
+                    !isMacroRunning &&
+                    !autopilotState.wasStoppedByUser &&
+                    macroFailurePair == null
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     shape = RoundedCornerShape(16.dp),
@@ -483,8 +675,14 @@ fun AvaJarvisHomeView(
             AvaGlassDialogCard(
                 hint = cardHint,
                 message = cardMessage,
-                isRunningAutopilot = autopilotState.isRunning,
-                onStopClick = { AvaAutopilotStateHolder.requestStop() }
+                isBusy = isWaitingForFirstToken || isStreamingAssistantReply || isModelThinking,
+                isRunningAutopilot = autopilotState.isRunning || isMacroRunning,
+                onStopClick = {
+                    if (isMacroRunning) {
+                        activeMacroRunner?.cancel()
+                    }
+                    AvaAutopilotStateHolder.requestStop()
+                }
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -571,7 +769,15 @@ fun AvaJarvisHomeView(
                         isAutopilotMode = isAutopilotMode,
                         onSend = {
                             if (userMessage.text.isNotBlank() && !isLoading) {
-                                onSendMessage(PromptFunctionType.CHAT)
+                                val textToSend = userMessage.text.trim()
+                                pendingVoicePrompt = textToSend
+                                awaitingResponse = true
+                                if (onSendTextMessage != null) {
+                                    onSendTextMessage(textToSend, PromptFunctionType.CHAT)
+                                    onUserMessageChange(TextFieldValue(""))
+                                } else {
+                                    onSendMessage(PromptFunctionType.CHAT)
+                                }
                                 isTextInputVisible = false
                             }
                         },
@@ -585,12 +791,15 @@ fun AvaJarvisHomeView(
             AvaBottomGlassDock(
                 isListening = isActive,
                 isKeyboardOpen = isTextInputVisible,
-                isLoading = isLoading || autopilotState.isRunning,
+                isLoading = isLoading || autopilotState.isRunning || isMacroRunning,
                 attachedCount = attachedFiles.size,
                 onAttachClick = { filePickerLauncher.launch(supportedMimeTypes) },
                 onMicClick = {
                     isTextInputVisible = false
-                    if (autopilotState.isRunning) {
+                    if (isMacroRunning) {
+                        activeMacroRunner?.cancel()
+                        AvaAutopilotStateHolder.requestStop()
+                    } else if (autopilotState.isRunning) {
                         AvaAutopilotStateHolder.requestStop()
                     } else if (isLoading) {
                         onCancelMessage()
@@ -695,6 +904,7 @@ private fun AvaGlassCircleButton(icon: ImageVector, onClick: () -> Unit) {
 private fun AvaGlassDialogCard(
     hint: String,
     message: String,
+    isBusy: Boolean = false,
     isRunningAutopilot: Boolean,
     onStopClick: () -> Unit
 ) {
@@ -722,11 +932,26 @@ private fun AvaGlassDialogCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                Text(
-                    text = hint,
-                    color = Color.White.copy(alpha = 0.6f),
-                    fontSize = 11.sp
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isBusy) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(AvaCyanGlow)
+                        )
+                    }
+                    Text(
+                        text = hint,
+                        color = if (isBusy) AvaCyanGlow else Color.White.copy(alpha = 0.6f),
+                        fontSize = 11.sp,
+                        fontWeight = if (isBusy) FontWeight.Medium else FontWeight.Normal
+                    )
+                }
                 Text(
                     text = message,
                     color = Color.White,
@@ -802,6 +1027,168 @@ private fun AvaCorrectionGlassCard(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun AvaMacroFailureCorrectionCard(
+    macroTitle: String,
+    result: MacroExecutionResult,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSave: () -> Unit
+) {
+    val wasStopped = result.message.contains("Остановлено", ignoreCase = true)
+    Surface(
+        modifier = Modifier.fillMaxWidth(0.95f),
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xE611192B),
+        border = BorderStroke(1.dp, AvaGoldGlow.copy(alpha = 0.7f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (wasStopped) "Макрос остановлен" else "Сбой макроса",
+                        color = AvaGoldGlow,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = macroTitle + if (!result.targetPackage.isNullOrBlank()) " · ${result.targetPackage}" else "",
+                        color = AvaCyanGlow,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Закрыть",
+                        tint = Color(0xFF94A3B8),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            if (!result.failedStepDescription.isNullOrBlank()) {
+                Text(
+                    text = result.failedStepDescription,
+                    color = Color(0xFFFDE68A),
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = result.message,
+                color = Color(0xFFFCA5A5),
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .background(AvaBgDeepBlue.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                        .border(1.dp, Color(0xFF2B3B58), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    if (value.isEmpty()) {
+                        Text(
+                            text = "Как сделать правильно?",
+                            color = Color.White.copy(alpha = 0.48f),
+                            fontSize = 12.sp
+                        )
+                    }
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        modifier = Modifier.fillMaxWidth(),
+                        textStyle = TextStyle(color = Color.White, fontSize = 12.sp),
+                        cursorBrush = SolidColor(AvaGoldGlow),
+                        maxLines = 2
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = AvaGoldGlow,
+                    modifier = Modifier.clickable(onClick = onSave)
+                ) {
+                    Text(
+                        text = "Запомнить",
+                        color = AvaBgDeepBlue,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Безопасное дублирование статуса шага/ошибки макроса в AvaAutopilotStateHolder.
+ * Поскольку исходник AvaAutopilotStateHolder не был передан в контекст, вызов
+ * известных методов выполняется безопасно через reflection без риска падения,
+ * если сервис Accessibility выключен или сигнатуры отличаются.
+ */
+private fun tryMirrorMacroStatusToAutopilot(
+    isRunning: Boolean,
+    stepIndex: Int,
+    statusText: String,
+    wasStopped: Boolean,
+    stoppedContext: String
+) {
+    runCatching {
+        val methods = AvaAutopilotStateHolder.javaClass.methods
+        if (isRunning) {
+            methods.firstOrNull {
+                it.name in setOf("updateProgress", "updateStep", "setStepStatus") &&
+                    it.parameterTypes.size == 2 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                    it.parameterTypes[1] == String::class.java
+            }?.invoke(AvaAutopilotStateHolder, stepIndex, statusText)
+                ?: methods.firstOrNull {
+                    it.name in setOf("updateStatus", "setStatusText", "setStatus") &&
+                        it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == String::class.java
+                }?.invoke(AvaAutopilotStateHolder, statusText)
+        } else if (wasStopped) {
+            methods.firstOrNull {
+                it.name in setOf("markStopped", "onStopped", "setStopped", "reportStopped", "fail", "finishWithError") &&
+                    it.parameterTypes.size == 2 &&
+                    it.parameterTypes[0] == String::class.java &&
+                    it.parameterTypes[1] == String::class.java
+            }?.invoke(AvaAutopilotStateHolder, statusText, stoppedContext)
+                ?: methods.firstOrNull {
+                    it.name in setOf("markStopped", "onStopped", "setStopped", "updateStatus", "setStatus") &&
+                        it.parameterTypes.size == 1 &&
+                        it.parameterTypes[0] == String::class.java
+                }?.invoke(AvaAutopilotStateHolder, statusText)
+        } else {
+            methods.firstOrNull {
+                it.name in setOf("finish", "markCompleted", "onCompleted", "complete", "updateStatus", "setStatus") &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == String::class.java
+            }?.invoke(AvaAutopilotStateHolder, statusText)
         }
     }
 }

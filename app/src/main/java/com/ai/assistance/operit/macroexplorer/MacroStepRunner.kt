@@ -11,8 +11,26 @@ import kotlinx.coroutines.withContext
 
 data class MacroExecutionResult(
     val succeeded: Boolean,
-    val message: String
+    val message: String,
+    val failedStepDescription: String? = null,
+    val targetPackage: String? = null
 )
+
+fun buildMacroFailureSituation(
+    macroTitle: String,
+    result: MacroExecutionResult
+): String = buildString {
+    append("Макрос «").append(macroTitle.ifBlank { "Без названия" }).append("»")
+    if (!result.targetPackage.isNullOrBlank()) {
+        append(" [").append(result.targetPackage).append("]")
+    }
+    if (!result.failedStepDescription.isNullOrBlank()) {
+        append(" — ").append(result.failedStepDescription)
+    }
+    if (result.message.isNotBlank() && result.message != result.failedStepDescription) {
+        append(": ").append(result.message)
+    }
+}
 
 class MacroStepRunner(
     private val context: Context,
@@ -23,27 +41,83 @@ class MacroStepRunner(
 
     fun cancel() { isCancelled = true }
 
-    suspend fun run(title: String, stepsJson: String): MacroExecutionResult =
+    suspend fun run(
+        title: String,
+        stepsJson: String,
+        targetPackage: String? = null,
+        onStepStatus: ((stepIndex: Int, totalSteps: Int, statusText: String) -> Unit)? = null
+    ): MacroExecutionResult =
         withContext(Dispatchers.IO) {
             isCancelled = false
+            val initialPackage = targetPackage?.takeIf { it.isNotBlank() }
+
             val steps = MacroStepJson.decode(stepsJson).getOrElse {
-                return@withContext MacroExecutionResult(false, "Ошибка JSON: ${it.message}")
+                val msg = "Ошибка JSON: ${it.message}"
+                notifyStep(onStepStatus, 0, 0, msg)
+                return@withContext MacroExecutionResult(
+                    succeeded = false,
+                    message = msg,
+                    failedStepDescription = "Разбор JSON шагов",
+                    targetPackage = initialPackage
+                )
             }
             if (steps.isEmpty()) {
-                return@withContext MacroExecutionResult(false, "Список шагов пуст")
+                val msg = "Список шагов пуст"
+                notifyStep(onStepStatus, 0, 0, msg)
+                return@withContext MacroExecutionResult(
+                    succeeded = false,
+                    message = msg,
+                    failedStepDescription = "Проверка списка шагов",
+                    targetPackage = initialPackage
+                )
             }
 
-            overlay.show("Старт: $title") { cancel() }
+            var currentPackage: String? = initialPackage
+                ?: steps.firstNotNullOfOrNull {
+                    (it as? MacroStepItem.OpenApp)?.packageName?.takeIf(String::isNotBlank)
+                }
+
+            val startText = "Старт: $title"
+            overlay.show(startText) { cancel() }
+            notifyStep(onStepStatus, 0, steps.size, startText)
+
             try {
                 for ((idx, step) in steps.withIndex()) {
-                    if (isCancelled) return@withContext MacroExecutionResult(false, "Остановлено пользователем")
                     val num = idx + 1
-                    overlay.updateText("Шаг $num/${steps.size}: ${step.describe()}")
+                    val stepLabel = "Шаг $num/${steps.size}: ${step.describe()}"
+
+                    if (isCancelled) {
+                        val msg = "Остановлено пользователем"
+                        overlay.updateText(msg)
+                        notifyStep(onStepStatus, num, steps.size, msg)
+                        return@withContext MacroExecutionResult(
+                            succeeded = false,
+                            message = msg,
+                            failedStepDescription = stepLabel,
+                            targetPackage = currentPackage
+                        )
+                    }
+
+                    overlay.updateText(stepLabel)
+                    notifyStep(onStepStatus, num, steps.size, stepLabel)
 
                     val ok = when (step) {
                         is MacroStepItem.OpenApp -> {
-                            val intent = context.packageManager.getLaunchIntentForPackage(step.packageName)
-                                ?: return@withContext MacroExecutionResult(false, "Приложение ${step.packageName} не найдено")
+                            currentPackage = step.packageName.ifBlank { currentPackage }
+                            val intent = runCatching {
+                                context.packageManager.getLaunchIntentForPackage(step.packageName)
+                            }.getOrNull()
+                                ?: run {
+                                    val msg = "Приложение ${step.packageName} не найдено"
+                                    overlay.updateText(msg)
+                                    notifyStep(onStepStatus, num, steps.size, msg)
+                                    return@withContext MacroExecutionResult(
+                                        succeeded = false,
+                                        message = msg,
+                                        failedStepDescription = stepLabel,
+                                        targetPackage = currentPackage
+                                    )
+                                }
                             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                             val started = runCatching { context.startActivity(intent) }.isSuccess
                             if (started) delay(800L)
@@ -51,7 +125,17 @@ class MacroStepRunner(
                         }
                         is MacroStepItem.OpenDeepLink -> {
                             val uri = runCatching { Uri.parse(step.uri) }.getOrNull()
-                                ?: return@withContext MacroExecutionResult(false, "Неверный URI: ${step.uri}")
+                                ?: run {
+                                    val msg = "Неверный URI: ${step.uri}"
+                                    overlay.updateText(msg)
+                                    notifyStep(onStepStatus, num, steps.size, msg)
+                                    return@withContext MacroExecutionResult(
+                                        succeeded = false,
+                                        message = msg,
+                                        failedStepDescription = stepLabel,
+                                        targetPackage = currentPackage
+                                    )
+                                }
                             val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             val started = runCatching { context.startActivity(intent) }.isSuccess
                             if (started) delay(800L)
@@ -61,38 +145,125 @@ class MacroStepRunner(
                             cancellableDelay(step.ms.coerceIn(0L, 60_000L))
                         }
                         MacroStepItem.Back -> {
-                            if (!AvaAccessibilityService.isEnabled()) {
-                                return@withContext MacroExecutionResult(false, "Сервис Accessibility не подключён")
+                            if (!isAccessibilityReady()) {
+                                val msg = "Сервис Accessibility не подключён"
+                                overlay.updateText(msg)
+                                notifyStep(onStepStatus, num, steps.size, msg)
+                                return@withContext MacroExecutionResult(
+                                    succeeded = false,
+                                    message = msg,
+                                    failedStepDescription = "$stepLabel (Accessibility выключен)",
+                                    targetPackage = currentPackage
+                                )
                             }
-                            val res = AvaAccessibilityService.performBackAction()
+                            val res = runCatching { AvaAccessibilityService.performBackAction() }.getOrDefault(false)
                             if (res) delay(450L)
                             res
                         }
-                        is MacroStepItem.ClickText -> retry { AvaAccessibilityService.clickByText(step.text) }
-                        is MacroStepItem.ClickId -> retry { AvaAccessibilityService.clickByViewId(step.viewId) }
-                        is MacroStepItem.InputText -> retry { AvaAccessibilityService.inputText(step.viewIdOrHint, step.value) }
-                        is MacroStepItem.Scroll -> retry { AvaAccessibilityService.scroll(step.direction) }
+                        is MacroStepItem.ClickText -> retry {
+                            runCatching { AvaAccessibilityService.clickByText(step.text) }.getOrDefault(false)
+                        }
+                        is MacroStepItem.ClickId -> retry {
+                            runCatching { AvaAccessibilityService.clickByViewId(step.viewId) }.getOrDefault(false)
+                        }
+                        is MacroStepItem.InputText -> retry {
+                            runCatching { AvaAccessibilityService.inputText(step.viewIdOrHint, step.value) }.getOrDefault(false)
+                        }
+                        is MacroStepItem.Scroll -> retry {
+                            runCatching { AvaAccessibilityService.scroll(step.direction) }.getOrDefault(false)
+                        }
                     }
 
                     if (!ok) {
-                        val msg = "Сбой на шаге $num: ${step.describe()}"
-                        overlay.updateText(msg)
-                        delay(800L)
-                        return@withContext MacroExecutionResult(false, msg)
+                        val result = when {
+                            isCancelled -> {
+                                val msg = "Остановлено пользователем на шаге $num: ${step.describe()}"
+                                MacroExecutionResult(
+                                    succeeded = false,
+                                    message = msg,
+                                    failedStepDescription = stepLabel,
+                                    targetPackage = currentPackage
+                                )
+                            }
+                            isAccessibilityStep(step) && !isAccessibilityReady() -> {
+                                val msg = "Сервис Accessibility не подключён (шаг $num: ${step.describe()})"
+                                MacroExecutionResult(
+                                    succeeded = false,
+                                    message = msg,
+                                    failedStepDescription = "$stepLabel (Accessibility выключен)",
+                                    targetPackage = currentPackage
+                                )
+                            }
+                            else -> {
+                                val msg = "Сбой на шаге $num: ${step.describe()}"
+                                MacroExecutionResult(
+                                    succeeded = false,
+                                    message = msg,
+                                    failedStepDescription = stepLabel,
+                                    targetPackage = currentPackage
+                                )
+                            }
+                        }
+                        overlay.updateText(result.message)
+                        notifyStep(onStepStatus, num, steps.size, result.message)
+                        if (!isCancelled) delay(700L)
+                        return@withContext result
                     }
                 }
-                overlay.updateText("Готово: $title")
+                val doneText = "Готово: $title"
+                overlay.updateText(doneText)
+                notifyStep(onStepStatus, steps.size, steps.size, doneText)
                 delay(500L)
-                MacroExecutionResult(true, "Выполнено: $title")
+                MacroExecutionResult(
+                    succeeded = true,
+                    message = "Выполнено: $title",
+                    failedStepDescription = null,
+                    targetPackage = currentPackage
+                )
             } catch (ce: CancellationException) {
                 throw ce
+            } catch (e: Exception) {
+                val msg = "Ошибка выполнения: ${e.message ?: "неизвестный сбой"}"
+                overlay.updateText(msg)
+                notifyStep(onStepStatus, 0, steps.size, msg)
+                MacroExecutionResult(
+                    succeeded = false,
+                    message = msg,
+                    failedStepDescription = "Выполнение «$title»",
+                    targetPackage = currentPackage
+                )
             } finally {
                 overlay.hide()
             }
         }
 
+    private fun isAccessibilityReady(): Boolean =
+        runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)
+
+    private fun isAccessibilityStep(step: MacroStepItem): Boolean = when (step) {
+        MacroStepItem.Back,
+        is MacroStepItem.ClickText,
+        is MacroStepItem.ClickId,
+        is MacroStepItem.InputText,
+        is MacroStepItem.Scroll -> true
+        is MacroStepItem.OpenApp,
+        is MacroStepItem.OpenDeepLink,
+        is MacroStepItem.Wait -> false
+    }
+
+    private fun notifyStep(
+        callback: ((Int, Int, String) -> Unit)?,
+        stepIndex: Int,
+        totalSteps: Int,
+        text: String
+    ) {
+        if (callback != null) {
+            runCatching { callback(stepIndex, totalSteps, text) }
+        }
+    }
+
     private suspend fun retry(block: () -> Boolean): Boolean {
-        if (!AvaAccessibilityService.isEnabled()) return false
+        if (!isAccessibilityReady()) return false
         repeat(3) { attempt ->
             if (isCancelled) return false
             if (block()) {
