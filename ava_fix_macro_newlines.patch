@@ -1,0 +1,26 @@
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerDialog.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerDialog.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerDialog.kt	2026-12-22 08:52:11.399207691 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroExplorerDialog.kt	2026-12-22 09:51:20.632663444 +0000
+@@ -285,8 +285,7 @@
+                             contentAlignment = Alignment.Center
+                         ) {
+                             Text(
+-                                text = "Пока нет сохранённых макросов.
+-Нажмите «+ Макрос» на вкладке «Приложения».",
++                                text = "Пока нет сохранённых макросов.\nНажмите «+ Макрос» на вкладке «Приложения».",
+                                 color = Color(0xFF94A3B8),
+                                 fontSize = 13.sp
+                             )
+diff -ruN orig/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroSafeCrawler.kt new/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroSafeCrawler.kt
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroSafeCrawler.kt	2026-12-22 08:52:11.399207691 +0000
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroSafeCrawler.kt	2026-12-22 09:51:20.634663443 +0000
+@@ -169,8 +169,7 @@
+ 
+     private suspend fun saveNode(pkg: String, hash: String, snap: MacroScreenSnapshot): Boolean {
+         val summary = snap.nodes.mapNotNull { it.text ?: it.contentDescription }
+-            .map { it.replace('
+-', ' ').trim() }.filter { it.isNotEmpty() }.distinct().take(6)
++            .map { it.replace('\n', ' ').trim() }.filter { it.isNotEmpty() }.distinct().take(6)
+             .joinToString(" · ").take(140).ifBlank { pkg }
+         return MacroExplorerStore.saveScreenNodeIfNew(
+             context,

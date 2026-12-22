@@ -285,8 +285,7 @@ fun MacroExplorerDialog(onDismiss: () -> Unit) {
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Пока нет сохранённых макросов.
-Нажмите «+ Макрос» на вкладке «Приложения».",
+                                text = "Пока нет сохранённых макросов.\nНажмите «+ Макрос» на вкладке «Приложения».",
                                 color = Color(0xFF94A3B8),
                                 fontSize = 13.sp
                             )

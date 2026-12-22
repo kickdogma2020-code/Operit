@@ -169,8 +169,7 @@ class MacroSafeCrawler(
 
     private suspend fun saveNode(pkg: String, hash: String, snap: MacroScreenSnapshot): Boolean {
         val summary = snap.nodes.mapNotNull { it.text ?: it.contentDescription }
-            .map { it.replace('
-', ' ').trim() }.filter { it.isNotEmpty() }.distinct().take(6)
+            .map { it.replace('\n', ' ').trim() }.filter { it.isNotEmpty() }.distinct().take(6)
             .joinToString(" · ").take(140).ifBlank { pkg }
         return MacroExplorerStore.saveScreenNodeIfNew(
             context,
