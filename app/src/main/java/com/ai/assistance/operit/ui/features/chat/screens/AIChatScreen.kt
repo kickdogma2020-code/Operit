@@ -817,7 +817,7 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                             imageVector = Icons.Default.Terminal,
                             contentDescription = stringResource(R.string.ai_computer),
                             tint =
-                            if (showAiComputer) MaterialTheme.colorScheme.primaryContainer
+                            if (showAiComputer) Color(0xFF4EE2EC)
                             else appBarContentColor
                     )
                 }
@@ -844,7 +844,7 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                                 if (hasBoundWorkspace) stringResource(R.string.workspace)
                                 else stringResource(R.string.setup_workspace),
                                 tint =
-                                if (showWebView) MaterialTheme.colorScheme.primaryContainer
+                                if (showWebView) Color(0xFF4EE2EC)
                                 else appBarContentColor
                         )
                     }

@@ -1,5 +1,6 @@
 package com.ai.assistance.operit.ui.main.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -646,7 +647,15 @@ private fun SidebarQuickActionCard(
                         } else if (selected) {
                                 appearance.selectedContainerColor
                         } else {
-                                Color.Transparent
+                                Color(0xFF11192B).copy(alpha = 0.72f)
+                        },
+                border =
+                        if (appearance.buttonLiquidGlassEnabled) {
+                                null
+                        } else if (selected) {
+                                BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+                        } else {
+                                BorderStroke(1.dp, Color(0xFF1E293B))
                         },
                 shape = itemShape
         ) {
@@ -814,7 +823,15 @@ private fun BottomShortcutDrawerItem(
                         } else if (selected) {
                                 appearance.selectedContainerColor
                         } else {
-                                Color.Transparent
+                                Color(0xFF11192B).copy(alpha = 0.72f)
+                        },
+                border =
+                        if (appearance.buttonLiquidGlassEnabled) {
+                                null
+                        } else if (selected) {
+                                BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+                        } else {
+                                BorderStroke(1.dp, Color(0xFF1E293B))
                         },
                 shape = itemShape
         ) {

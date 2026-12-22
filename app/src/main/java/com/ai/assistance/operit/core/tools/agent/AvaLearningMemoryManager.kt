@@ -4,6 +4,8 @@ import android.content.Context
 import com.ai.assistance.operit.data.db.AppDatabase
 import com.ai.assistance.operit.data.model.AvaLearningRuleEntity
 import com.ai.assistance.operit.util.AppLogger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 object AvaLearningMemoryManager {
@@ -103,5 +105,28 @@ object AvaLearningMemoryManager {
         }
 
         return sb.toString().trim()
+    }
+
+    suspend fun getRules(
+        context: Context,
+        limit: Int = 50
+    ): List<AvaLearningRuleEntity> = withContext(Dispatchers.IO) {
+        runCatching {
+            AppDatabase.getDatabase(context).avaLearningRuleDao().getTopRules(limit)
+        }.onFailure {
+            AppLogger.e(TAG, "Failed to load learning rules", it)
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun deleteRule(
+        context: Context,
+        rule: AvaLearningRuleEntity
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            AppDatabase.getDatabase(context).avaLearningRuleDao().deleteRule(rule.id)
+            true
+        }.onFailure {
+            AppLogger.e(TAG, "Failed to delete learning rule id=${rule.id}", it)
+        }.getOrDefault(false)
     }
 }

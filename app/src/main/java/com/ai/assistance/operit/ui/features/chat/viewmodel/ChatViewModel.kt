@@ -135,6 +135,9 @@ class ChatViewModel(private val context: Context) : ViewModel() {
     private var voiceService: VoiceService? = null
     private var voiceStateCollectionJob: Job? = null
     private var speechPlaybackJob: Job? = null
+    private val speechQueueLock = Any()
+    private val speechQueue = ArrayDeque<Pair<String, Boolean>>()
+    private var speechQueueGeneration = 0
     private var speechControlsHideJob: Job? = null
     private val speechServiceProfiles = SpeechServiceProfilesPreferences(context)
     private val activePromptManager = ActivePromptManager.getInstance(context)
@@ -3124,83 +3127,151 @@ class ChatViewModel(private val context: Context) : ViewModel() {
     }
 
     fun speakMessage(message: String, interrupt: Boolean) {
-        if (interrupt) {
-            speechPlaybackJob?.cancel()
-            logSpeechState("cancelPlaybackJob", "reason=newInterruptingSpeak")
-        }
-        speechPlaybackJob = viewModelScope.launch {
-            try {
-                cancelSpeechControlsHide("newSpeak")
-                val currentVoiceService = ensureActiveVoiceService()
-                _isSpeechSessionActive.value = true
-                _isSpeechPaused.value = false
-                logSpeechState(
-                    "speakMessage.start",
-                    "interrupt=$interrupt provider=${currentVoiceService?.javaClass?.simpleName} rawLen=${message.length} preview=\"${speechPreview(message)}\""
-                )
-                if (currentVoiceService == null) {
-                    _isSpeechSessionActive.value = false
-                    logSpeechState("speakMessage.abort", "reason=noVoiceService")
-                    uiStateDelegate.showToast(context.getString(R.string.chat_voice_service_init_failed))
-                    AppLogger.e(TAG, "语音服务不可用")
-                    return@launch
-                }
+        val generationToRun: Int
+        val jobToStart: Job?
+        var jobToCancel: Job? = null
 
-                val cleanerRegexs = speechServiceProfiles.getCurrentTtsProfile().cleanerRegexs
-                val cleanedText = TtsCleaner.clean(message, cleanerRegexs)
-                val cleanMessage = WaifuMessageProcessor.cleanContentForWaifu(cleanedText)
-                AppLogger.d(
-                    TAG,
-                    "speech[cleaned] rawLen=${message.length} cleanedLen=${cleanedText.length} finalLen=${cleanMessage.length} preview=\"${speechPreview(cleanMessage)}\""
-                )
+        synchronized(speechQueueLock) {
+            if (interrupt) {
+                speechQueueGeneration += 1
+                speechQueue.clear()
+                speechQueue.addLast(message to true)
+                jobToCancel = speechPlaybackJob
+                speechPlaybackJob = null
+                generationToRun = speechQueueGeneration
+                logSpeechState("cancelPlaybackJob", "reason=newInterruptingSpeak gen=$generationToRun")
+            } else {
+                // Строгая очередь FIFO: не запускаем параллельные корутины и не перебиваем предыдущую фразу
+                speechQueue.addLast(message to false)
+                generationToRun = speechQueueGeneration
+            }
 
-                if (cleanMessage.isBlank()) {
-                    AppLogger.d(TAG, "朗读内容为空，跳过请求")
-                    _isSpeechSessionActive.value = false
-                    logSpeechState("speakMessage.abort", "reason=blankAfterClean")
-                    return@launch
-                }
+            if (interrupt || speechPlaybackJob?.isActive != true) {
+                val consumerJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                    try {
+                        while (true) {
+                            val nextItem = synchronized(speechQueueLock) {
+                                if (speechQueueGeneration != generationToRun) {
+                                    return@launch
+                                }
+                                speechQueue.removeFirstOrNull().also { item ->
+                                    if (item == null) {
+                                        speechPlaybackJob = null
+                                    }
+                                }
+                            } ?: break
 
-                val segments = TtsSegmenter.split(cleanMessage)
-                AppLogger.d(TAG, "speech[segments] count=${segments.size} lengths=${segments.joinToString(prefix = "[", postfix = "]") { it.length.toString() }}")
-                var isFirstSegment = true
-                for ((index, segment) in segments.withIndex()) {
-                    if (_isSpeechPaused.value) {
-                        logSpeechState("waitResume", "segmentIndex=$index")
-                        isSpeechPaused.filter { !it }.first()
-                        logSpeechState("resumeObserved", "segmentIndex=$index")
+                            val (queuedMessage, itemInterrupt) = nextItem
+                            cancelSpeechControlsHide("newSpeak")
+                            val currentVoiceService = ensureActiveVoiceService()
+                            _isSpeechSessionActive.value = true
+                            _isSpeechPaused.value = false
+                            logSpeechState(
+                                "speakMessage.start",
+                                "interrupt=$itemInterrupt gen=$generationToRun provider=${currentVoiceService?.javaClass?.simpleName} rawLen=${queuedMessage.length} preview=\"${speechPreview(queuedMessage)}\""
+                            )
+                            if (currentVoiceService == null) {
+                                synchronized(speechQueueLock) {
+                                    if (speechQueueGeneration == generationToRun) {
+                                        speechQueue.clear()
+                                        speechPlaybackJob = null
+                                    }
+                                }
+                                _isSpeechSessionActive.value = false
+                                logSpeechState("speakMessage.abort", "reason=noVoiceService")
+                                uiStateDelegate.showToast(context.getString(R.string.chat_voice_service_init_failed))
+                                AppLogger.e(TAG, "语音服务不可用")
+                                return@launch
+                            }
+
+                            val cleanerRegexs = speechServiceProfiles.getCurrentTtsProfile().cleanerRegexs
+                            val cleanedText = TtsCleaner.clean(queuedMessage, cleanerRegexs)
+                            val cleanMessage = WaifuMessageProcessor.cleanContentForWaifu(cleanedText)
+                            AppLogger.d(
+                                TAG,
+                                "speech[cleaned] rawLen=${queuedMessage.length} cleanedLen=${cleanedText.length} finalLen=${cleanMessage.length} preview=\"${speechPreview(cleanMessage)}\""
+                            )
+
+                            if (cleanMessage.isBlank()) {
+                                AppLogger.d(TAG, "朗读内容为空，跳过当前片段")
+                                logSpeechState("speakMessage.skip", "reason=blankAfterClean")
+                                continue
+                            }
+
+                            val segments = TtsSegmenter.split(cleanMessage)
+                            AppLogger.d(TAG, "speech[segments] count=${segments.size} lengths=${segments.joinToString(prefix = "[", postfix = "]") { it.length.toString() }}")
+                            var isFirstSegment = true
+                            for ((index, segment) in segments.withIndex()) {
+                                if (synchronized(speechQueueLock) { speechQueueGeneration != generationToRun }) {
+                                    return@launch
+                                }
+                                if (_isSpeechPaused.value) {
+                                    logSpeechState("waitResume", "segmentIndex=$index")
+                                    isSpeechPaused.filter { !it }.first()
+                                    logSpeechState("resumeObserved", "segmentIndex=$index")
+                                }
+                                if (synchronized(speechQueueLock) { speechQueueGeneration != generationToRun }) {
+                                    return@launch
+                                }
+
+                                val segmentInterrupt = if (isFirstSegment) itemInterrupt else false
+                                AppLogger.d(
+                                    TAG,
+                                    "speech[segmentSpeak] index=$index/${segments.lastIndex} interrupt=$segmentInterrupt len=${segment.length} preview=\"${speechPreview(segment)}\""
+                                )
+                                val success = currentVoiceService.speak(
+                                    text = segment,
+                                    interrupt = segmentInterrupt,
+                                    rate = null,
+                                    pitch = null
+                                )
+                                AppLogger.d(TAG, "speech[segmentResult] index=$index success=$success provider=${currentVoiceService.javaClass.simpleName}")
+
+                                if (!success) {
+                                    logSpeechState("segmentFailed", "index=$index")
+                                    uiStateDelegate.showToast(context.getString(R.string.chat_speak_failed))
+                                    break
+                                }
+                                isFirstSegment = false
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        logSpeechState(
+                            "speakMessage.cancelled",
+                            "paused=${_isSpeechPaused.value} session=${_isSpeechSessionActive.value} message=${e.message}"
+                        )
+                    } catch (e: Exception) {
+                        logSpeechState("speakMessage.exception", "type=${e::class.java.simpleName} message=${e.message}")
+                        AppLogger.e(TAG, "朗读消息失败", e)
+                        uiStateDelegate.showToast(context.getString(R.string.chat_speak_message_failed, e.message ?: "Unknown error"))
+                    } finally {
+                        val shouldHide = synchronized(speechQueueLock) {
+                            if (speechQueueGeneration == generationToRun && speechQueue.isEmpty()) {
+                                speechPlaybackJob = null
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (shouldHide && !_isPlaying.value && !_isSpeechPaused.value && !isAutoReadEnabled.value) {
+                            _isSpeechSessionActive.value = false
+                        }
                     }
-
-                    AppLogger.d(
-                        TAG,
-                        "speech[segmentSpeak] index=$index/${segments.lastIndex} interrupt=${if (isFirstSegment) interrupt else false} len=${segment.length} preview=\"${speechPreview(segment)}\""
-                    )
-                    val success = currentVoiceService.speak(
-                        text = segment,
-                        interrupt = if (isFirstSegment) interrupt else false,
-                        rate = null,
-                        pitch = null
-                    )
-                    AppLogger.d(TAG, "speech[segmentResult] index=$index success=$success provider=${currentVoiceService.javaClass.simpleName}")
-
-                    if (!success) {
-                        logSpeechState("segmentFailed", "index=$index")
-                        uiStateDelegate.showToast(context.getString(R.string.chat_speak_failed))
-                        break
-                    }
-                    isFirstSegment = false
                 }
-            } catch (e: CancellationException) {
-                logSpeechState(
-                    "speakMessage.cancelled",
-                    "paused=${_isSpeechPaused.value} session=${_isSpeechSessionActive.value} message=${e.message}"
-                )
-            } catch (e: Exception) {
-                logSpeechState("speakMessage.exception", "type=${e::class.java.simpleName} message=${e.message}")
-                AppLogger.e(TAG, "朗读消息失败", e)
-                uiStateDelegate.showToast(context.getString(R.string.chat_speak_message_failed, e.message ?: "Unknown error"))
+                speechPlaybackJob = consumerJob
+                jobToStart = consumerJob
+            } else {
+                jobToStart = null
             }
         }
+
+        jobToCancel?.cancel()
+
+        if (jobToStart == null) {
+            logSpeechState("speakMessage.enqueued", "interrupt=false queueLen=${message.length}")
+            return
+        }
+        jobToStart.start()
     }
 
     /** 停止朗读 */
@@ -3209,8 +3280,14 @@ class ChatViewModel(private val context: Context) : ViewModel() {
             try {
                 logSpeechState("stopSpeaking.request")
                 cancelSpeechControlsHide("stopSpeaking")
-                speechPlaybackJob?.cancel()
-                speechPlaybackJob = null
+                val jobToCancel: Job?
+                synchronized(speechQueueLock) {
+                    speechQueueGeneration += 1
+                    speechQueue.clear()
+                    jobToCancel = speechPlaybackJob
+                    speechPlaybackJob = null
+                }
+                jobToCancel?.cancel()
                 ensureActiveVoiceService()?.stop()
                 _isSpeechPaused.value = false
                 _isSpeechSessionActive.value = false
@@ -3227,8 +3304,13 @@ class ChatViewModel(private val context: Context) : ViewModel() {
             try {
                 logSpeechState("pauseSpeaking.request")
                 cancelSpeechControlsHide("pauseSpeaking")
-                speechPlaybackJob?.cancel()
-                speechPlaybackJob = null
+                val jobToCancel: Job?
+                synchronized(speechQueueLock) {
+                    speechQueueGeneration += 1
+                    jobToCancel = speechPlaybackJob
+                    speechPlaybackJob = null
+                }
+                jobToCancel?.cancel()
                 logSpeechState("pauseSpeaking.cancelPlaybackJob")
                 val success = ensureActiveVoiceService()?.pause() == true
                 if (success) {

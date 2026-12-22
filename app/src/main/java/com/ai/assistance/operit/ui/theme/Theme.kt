@@ -69,23 +69,50 @@ import io.github.fletchmckee.liquid.liquefiable
 import io.github.fletchmckee.liquid.rememberLiquidState
 
 private val DarkColorScheme =
-        darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
+        darkColorScheme(
+                primary = AvaGold,
+                onPrimary = AvaBackground,
+                primaryContainer = AvaPrimaryContainer,
+                onPrimaryContainer = AvaTextPrimary,
+                secondary = AvaCyan,
+                onSecondary = AvaBackground,
+                secondaryContainer = AvaSecondaryContainer,
+                onSecondaryContainer = AvaTextPrimary,
+                tertiary = AvaCyan,
+                onTertiary = AvaBackground,
+                background = AvaBackground,
+                onBackground = AvaTextPrimary,
+                surface = AvaSurface,
+                onSurface = AvaTextPrimary,
+                surfaceVariant = AvaSurfaceVariant,
+                onSurfaceVariant = AvaTextSecondary,
+                surfaceContainerLowest = AvaBackground,
+                surfaceContainerLow = AvaSurface,
+                surfaceContainer = AvaSurface,
+                surfaceContainerHigh = AvaSurfaceVariant,
+                surfaceContainerHighest = AvaSurfaceElevated,
+                outline = AvaOutline,
+                outlineVariant = AvaOutlineVariant,
+                )
 
 private val LightColorScheme =
         lightColorScheme(
-                primary = Purple40,
-                secondary = PurpleGrey40,
-                tertiary = Pink40,
-
-                /* Other default colors to override
-                background = Color(0xFFFFFBFE),
-                surface = Color(0xFFFFFBFE),
-                onPrimary = Color.White,
-                onSecondary = Color.White,
-                onTertiary = Color.White,
-                onBackground = Color(0xFF1C1B1F),
-                onSurface = Color(0xFF1C1B1F),
-                */
+                primary = AvaGold,
+                onPrimary = AvaBackground,
+                primaryContainer = AvaPrimaryContainer,
+                onPrimaryContainer = AvaTextPrimary,
+                secondary = AvaCyan,
+                onSecondary = AvaBackground,
+                secondaryContainer = AvaSecondaryContainer,
+                onSecondaryContainer = AvaTextPrimary,
+                tertiary = AvaCyan,
+                onTertiary = AvaBackground,
+                background = Color(0xFFF5F7FA),
+                onBackground = AvaBackground,
+                surface = Color(0xFFFFFFFF),
+                onSurface = AvaBackground,
+                surfaceVariant = Color(0xFFE6ECF5),
+                onSurfaceVariant = Color(0xFF334155),
                 )
 
 
@@ -153,16 +180,9 @@ fun OperitTheme(content: @Composable () -> Unit) {
                 themeMode == UserPreferencesManager.THEME_MODE_DARK
             }
 
-    // Dynamic color is available on Android 12+
-    val dynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-
-    // 基础主题色调
+    // Use AVA dark/light scheme consistently instead of Android 12+ wallpaper dynamic purple colors
     var colorScheme =
             when {
-                dynamicColor -> {
-                    if (darkTheme) dynamicDarkColorScheme(context)
-                    else dynamicLightColorScheme(context)
-                }
                 darkTheme -> DarkColorScheme
                 else -> LightColorScheme
             }
@@ -207,14 +227,16 @@ fun OperitTheme(content: @Composable () -> Unit) {
                     statusBarTransparent -> Color.Transparent.toArgb()
                     useBackgroundImage && backgroundImageUri != null -> Color.Transparent.toArgb()  // 有背景时透明
                     useCustomStatusBarColor && customStatusBarColorValue != null -> customStatusBarColorValue!!.toInt()
-                    else -> colorScheme.primary.toArgb()
+                    else -> if (darkTheme) AvaBackground.toArgb() else colorScheme.surface.toArgb()
                 }
                 window.statusBarColor = statusBarColor
 
                 // 根据状态栏背景色动态设置状态栏图标颜色
                 // isAppearanceLightStatusBars = true 表示图标为深色（适用于浅色背景）
                 // isAppearanceLightStatusBars = false 表示图标为浅色（适用于深色背景）
-                insetsController?.isAppearanceLightStatusBars = !isColorLight(Color(statusBarColor))
+                insetsController?.isAppearanceLightStatusBars =
+                    if (statusBarColor == Color.Transparent.toArgb()) !darkTheme
+                    else isColorLight(Color(statusBarColor))
             }
             
             // 设置导航栏颜色（底部小白条所在的区域）
@@ -237,7 +259,7 @@ fun OperitTheme(content: @Composable () -> Unit) {
                 // 根据导航栏背景色动态设置导航栏图标颜色
                 // isAppearanceLightNavigationBars = true 表示图标为深色（适用于浅色背景）
                 // isAppearanceLightNavigationBars = false 表示图标为浅色（适用于深色背景）
-                insetsController?.isAppearanceLightNavigationBars = !isColorLight(colorScheme.background)
+                insetsController?.isAppearanceLightNavigationBars = isColorLight(colorScheme.background)
             }
         }
     }
@@ -351,7 +373,7 @@ fun OperitTheme(content: @Composable () -> Unit) {
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .background(if (darkTheme) Color.Black else Color.White)
+                            .background(if (darkTheme) AvaBackground else Color.White)
                             .then(
                                 if (waterGlassState != null) {
                                     Modifier.liquefiable(waterGlassState)
@@ -370,7 +392,7 @@ fun OperitTheme(content: @Composable () -> Unit) {
                                 model = uri,
                                 error =
                                     rememberAsyncImagePainter(
-                                        if (darkTheme) Color.Black else Color.White
+                                        if (darkTheme) AvaBackground else Color.White
                                     ),
                             )
 

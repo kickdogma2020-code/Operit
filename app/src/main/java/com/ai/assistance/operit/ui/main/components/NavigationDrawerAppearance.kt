@@ -39,12 +39,12 @@ fun rememberNavigationDrawerAppearance(): NavigationDrawerAppearance {
     val waterGlassEnabled = navigationDrawerWaterGlass && isWaterGlassSupported()
     val buttonLiquidGlassEnabled =
         navigationDrawerButtonLiquidGlass && isLiquidGlassSupported()
-    val defaultTitleColor = MaterialTheme.colorScheme.primary
-    val defaultStatusColor = MaterialTheme.colorScheme.primary
-    val defaultDividerColor = defaultTitleColor.copy(alpha = 0.42f)
+    val defaultTitleColor = Color(0xFFF6C270)
+    val defaultStatusColor = Color(0xFF4EE2EC)
+    val defaultDividerColor = Color(0xFF263653)
     val defaultAppearance =
         NavigationDrawerAppearance(
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = Color(0xFF0B1222),
             titleColor =
                 if (useCustomNavigationDrawerAccentColor) {
                     customNavigationDrawerAccentColor?.let(::Color) ?: defaultTitleColor
@@ -57,10 +57,10 @@ fun rememberNavigationDrawerAppearance(): NavigationDrawerAppearance {
                 } else {
                     defaultStatusColor
                 },
-            itemColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            buttonContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            selectedContentColor = MaterialTheme.colorScheme.primary,
+            itemColor = Color(0xFFB6C2D9),
+            buttonContainerColor = Color(0xFF11192B),
+            selectedContainerColor = Color(0xFF16243B),
+            selectedContentColor = Color(0xFF4EE2EC),
             dividerColor =
                 if (useCustomNavigationDrawerAccentColor) {
                     customNavigationDrawerAccentColor?.let { Color(it).copy(alpha = 0.42f) }

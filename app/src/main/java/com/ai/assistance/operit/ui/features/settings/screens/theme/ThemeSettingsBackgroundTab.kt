@@ -274,12 +274,10 @@ internal fun rememberThemeSettingsBackgroundRuntime(
             onPrimaryColor =
                 if (isNightMode) android.graphics.Color.WHITE else android.graphics.Color.BLACK
         } catch (e: Exception) {
-            primaryColor = if (isNightMode) 0xFF9C27B0.toInt() else 0xFF6200EE.toInt()
-            statusBarColor = if (isNightMode) 0xFF7B1FA2.toInt() else 0xFF3700B3.toInt()
-            surfaceColor =
-                if (isNightMode) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-            onPrimaryColor =
-                if (isNightMode) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+            primaryColor = 0xFF0B1222.toInt()
+            statusBarColor = 0xFF070C18.toInt()
+            surfaceColor = 0xFF070C18.toInt()
+            onPrimaryColor = 0xFFF5F7FA.toInt()
         }
 
         val cropOptions =

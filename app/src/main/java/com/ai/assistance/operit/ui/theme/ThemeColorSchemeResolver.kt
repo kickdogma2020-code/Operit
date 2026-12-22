@@ -16,13 +16,50 @@ import com.ai.assistance.operit.data.preferences.UserPreferencesManager.Companio
 import com.ai.assistance.operit.data.preferences.UserPreferencesManager.Companion.ON_COLOR_MODE_LIGHT
 
 private val ResolvedDarkColorScheme =
-    darkColorScheme(primary = Purple80, secondary = PurpleGrey80, tertiary = Pink80)
+    darkColorScheme(
+        primary = AvaGold,
+        onPrimary = AvaBackground,
+        primaryContainer = AvaPrimaryContainer,
+        onPrimaryContainer = AvaTextPrimary,
+        secondary = AvaCyan,
+        onSecondary = AvaBackground,
+        secondaryContainer = AvaSecondaryContainer,
+        onSecondaryContainer = AvaTextPrimary,
+        tertiary = AvaCyan,
+        onTertiary = AvaBackground,
+        background = AvaBackground,
+        onBackground = AvaTextPrimary,
+        surface = AvaSurface,
+        onSurface = AvaTextPrimary,
+        surfaceVariant = AvaSurfaceVariant,
+        onSurfaceVariant = AvaTextSecondary,
+        surfaceContainerLowest = AvaBackground,
+        surfaceContainerLow = AvaSurface,
+        surfaceContainer = AvaSurface,
+        surfaceContainerHigh = AvaSurfaceVariant,
+        surfaceContainerHighest = AvaSurfaceElevated,
+        outline = AvaOutline,
+        outlineVariant = AvaOutlineVariant
+    )
 
 private val ResolvedLightColorScheme =
     lightColorScheme(
-        primary = Purple40,
-        secondary = PurpleGrey40,
-        tertiary = Pink40
+        primary = AvaGold,
+        onPrimary = AvaBackground,
+        primaryContainer = AvaPrimaryContainer,
+        onPrimaryContainer = AvaTextPrimary,
+        secondary = AvaCyan,
+        onSecondary = AvaBackground,
+        secondaryContainer = AvaSecondaryContainer,
+        onSecondaryContainer = AvaTextPrimary,
+        tertiary = AvaCyan,
+        onTertiary = AvaBackground,
+        background = Color(0xFFF5F7FA),
+        onBackground = AvaBackground,
+        surface = Color(0xFFFFFFFF),
+        onSurface = AvaBackground,
+        surfaceVariant = Color(0xFFE6ECF5),
+        onSurfaceVariant = Color(0xFF334155)
     )
 
 fun resolveThemeColorScheme(
@@ -41,13 +78,6 @@ fun resolveThemeColorScheme(
 
     var colorScheme =
         when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-                if (darkTheme) {
-                    dynamicDarkColorScheme(context)
-                } else {
-                    dynamicLightColorScheme(context)
-                }
-
             darkTheme -> ResolvedDarkColorScheme
             else -> ResolvedLightColorScheme
         }

@@ -145,7 +145,7 @@ fun ChatScreenHeader(
                             .fillMaxWidth()
                             .background(
                                     if (chatHeaderTransparent) Color.Transparent
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+                                    else Color(0xFF0B1222)
                             )
                             .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -223,7 +223,7 @@ fun ChatScreenHeader(
                         onDismissRequest = { setShowDetailedStats(false) },
                         modifier =
                                 Modifier.width(IntrinsicSize.Min)
-                                        .background(MaterialTheme.colorScheme.surface)
+                                        .background(Color(0xFF11192B))
                 ) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.context_window, currentWindowSize)) },

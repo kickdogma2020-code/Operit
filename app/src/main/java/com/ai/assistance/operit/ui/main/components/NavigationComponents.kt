@@ -1,5 +1,6 @@
 package com.ai.assistance.operit.ui.main.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,6 +78,12 @@ fun CompactNavigationDrawerItem(
                             appearance.selectedContainerColor
                     } else {
                             Color.Transparent
+                    },
+            border =
+                    if (selected && !appearance.buttonLiquidGlassEnabled) {
+                            BorderStroke(1.dp, appearance.selectedContentColor.copy(alpha = 0.35f))
+                    } else {
+                            null
                     },
             shape = itemShape
     ) {

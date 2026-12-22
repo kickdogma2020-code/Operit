@@ -50,7 +50,7 @@ data class ThemePreferenceValues(
         fun defaultVisual(): ThemePreferenceValues =
             ThemePreferenceValues(
                 strings = mapOf(
-                    "theme_mode" to UserPreferencesManager.THEME_MODE_LIGHT,
+                    "theme_mode" to UserPreferencesManager.THEME_MODE_DARK,
                     "background_media_type" to UserPreferencesManager.MEDIA_TYPE_IMAGE,
                     "app_bar_content_color_mode" to
                         UserPreferencesManager.APP_BAR_CONTENT_COLOR_MODE_LIGHT,
@@ -68,7 +68,7 @@ data class ThemePreferenceValues(
                         UserPreferencesManager.BUBBLE_IMAGE_RENDER_MODE_TILED_NINE_SLICE,
                 ),
                 booleans = mapOf(
-                    "use_system_theme" to true,
+                    "use_system_theme" to false,
                     "use_custom_colors" to false,
                     "use_background_image" to false,
                     "video_background_muted" to true,

@@ -3,6 +3,8 @@ package com.ai.assistance.operit.ui.main.layout
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +32,7 @@ import com.ai.assistance.operit.ui.main.components.CollapsedDrawerContent
 import com.ai.assistance.operit.ui.main.components.DrawerContent
 import com.ai.assistance.operit.ui.main.components.rememberNavigationDrawerAppearance
 import com.ai.assistance.operit.ui.main.screens.Screen
+import com.ai.assistance.operit.ui.theme.LocalThemePreferenceSnapshot
 import com.ai.assistance.operit.ui.theme.waterGlass
 import kotlinx.coroutines.CoroutineScope
 import androidx.compose.foundation.layout.RowScope
@@ -68,7 +71,14 @@ fun TabletLayout(
         /** 当前导航栈中仍存活的路由 screenKey（路由级 ViewModelStore 清理依据）。 */
         aliveScreenKeys: Set<String>
 ) {
+        val themeSnapshot = LocalThemePreferenceSnapshot.current
         val drawerAppearance = rememberNavigationDrawerAppearance()
+        val effectiveDrawerContainerColor =
+                if (themeSnapshot.useCustomNavigationDrawerBackgroundColor) {
+                        drawerAppearance.containerColor
+                } else {
+                        Color(0xFF0B1222)
+                }
         val sidebarWidthAnimationDurationMillis = 280
         val sidebarContentFadeDurationMillis = 160
         var isSidebarWidthExpanded by remember { mutableStateOf(isTabletSidebarExpanded) }
@@ -97,7 +107,7 @@ fun TabletLayout(
                 )
 
         // 使用Box作为顶层容器，这样可以允许子元素重叠
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF070C18))) {
                 // 计算主内容区域的宽度（屏幕宽度减去侧边栏宽度），轻微调整动画时间
                 val contentWidth by
                         animateDpAsState(
@@ -124,16 +134,19 @@ fun TabletLayout(
                                         .waterGlass(
                                                 enabled = drawerAppearance.waterGlassEnabled,
                                                 shape = MaterialTheme.shapes.medium,
-                                                containerColor = drawerAppearance.containerColor,
+                                                containerColor = effectiveDrawerContainerColor,
                                                 shadowElevation = 4.dp,
                                                 borderWidth = 0.7.dp,
                                                 overlayAlphaBoost = 0.04f
                                         )
                                         .zIndex(2f), // 确保侧边栏在主内容之上
                         shadowElevation = if (drawerAppearance.waterGlassEnabled) 0.dp else 4.dp,
+                        border =
+                                if (drawerAppearance.waterGlassEnabled) null
+                                else BorderStroke(1.dp, Color(0xFF1E293B)),
                         color =
                                 if (drawerAppearance.waterGlassEnabled) Color.Transparent
-                                else drawerAppearance.containerColor
+                                else effectiveDrawerContainerColor
                 ) {
                         Crossfade(
                                 targetState = isSidebarContentExpanded,

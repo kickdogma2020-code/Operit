@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -47,6 +48,7 @@ import com.ai.assistance.operit.ui.main.components.DrawerContent
 import com.ai.assistance.operit.ui.main.components.rememberNavigationDrawerAppearance
 import com.ai.assistance.operit.ui.main.screens.GestureStateHolder
 import com.ai.assistance.operit.ui.main.screens.Screen
+import com.ai.assistance.operit.ui.theme.LocalThemePreferenceSnapshot
 import com.ai.assistance.operit.ui.theme.waterGlass
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -136,14 +138,21 @@ fun PhoneLayout(
         val drawerContentAlpha =
                 if (enableNavigationAnimation) 0.72f + (0.28f * drawerProgress)
                 else 0.8f + (0.2f * drawerProgress)
-        val scrimColor = Color.Transparent
+        val scrimColor = Color(0xFF070C18).copy(alpha = 0.52f)
 
         // 侧边栏相关拖拽状态
         var currentDrag by remember { mutableStateOf(0f) }
         var verticalDrag by remember { mutableStateOf(0f) }
         val dragThreshold = 40f
 
+        val themeSnapshot = LocalThemePreferenceSnapshot.current
         val drawerAppearance = rememberNavigationDrawerAppearance()
+        val effectiveDrawerContainerColor =
+                if (themeSnapshot.useCustomNavigationDrawerBackgroundColor) {
+                        drawerAppearance.containerColor
+                } else {
+                        Color(0xFF0B1222)
+                }
         val drawerShape =
                 MaterialTheme.shapes.medium.copy(
                         topEnd = CornerSize(16.dp),
@@ -183,6 +192,7 @@ fun PhoneLayout(
         Box(
                 modifier =
                         Modifier.fillMaxSize()
+                                .background(Color(0xFF070C18))
                                 .draggable(
                                         state = draggableState,
                                         orientation = Orientation.Horizontal,
@@ -275,7 +285,7 @@ fun PhoneLayout(
                                         .waterGlass(
                                                 enabled = drawerAppearance.waterGlassEnabled,
                                                 shape = drawerShape,
-                                                containerColor = drawerAppearance.containerColor,
+                                                containerColor = effectiveDrawerContainerColor,
                                                 shadowElevation = sidebarElevation,
                                                 borderWidth = 0.7.dp,
                                                 overlayAlphaBoost =
@@ -286,7 +296,10 @@ fun PhoneLayout(
                         shape = drawerShape,
                         color =
                                 if (drawerAppearance.waterGlassEnabled) Color.Transparent
-                                else drawerAppearance.containerColor,
+                                else effectiveDrawerContainerColor,
+                        border =
+                                if (drawerAppearance.waterGlassEnabled) null
+                                else BorderStroke(1.dp, Color(0xFF1E293B)),
                         shadowElevation = if (drawerAppearance.waterGlassEnabled) 0.dp else sidebarElevation
                 ) {
                         DrawerContent(

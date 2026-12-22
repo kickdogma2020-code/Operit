@@ -1,5 +1,7 @@
 package com.ai.assistance.operit.macroexplorer
 
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -19,16 +21,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +53,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -57,6 +66,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,6 +105,7 @@ fun MacroExplorerDialog(onDismiss: () -> Unit) {
     var generatingPackage by remember { mutableStateOf<String?>(null) }
     var editingMacro by remember { mutableStateOf<SavedMacroRecord?>(null) }
     var failedMacroContext by remember { mutableStateOf<Pair<String, MacroExecutionResult>?>(null) }
+    var deepLinksApp by remember { mutableStateOf<ScannedAppRecord?>(null) }
 
     LaunchedEffect(Unit) {
         MacroExplorerStore.ensureLoaded(context)
@@ -240,11 +252,28 @@ fun MacroExplorerDialog(onDismiss: () -> Unit) {
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Text(
-                                                text = "Deep links: ${app.deepLinks.size} · Граф: ${nodesCount} экр. / ${edgesCount} пер.",
-                                                color = MxCyan,
-                                                fontSize = 11.sp
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Deep links: ${app.deepLinks.size}",
+                                                    color = MxCyan,
+                                                    fontSize = 11.sp,
+                                                    textDecoration = TextDecoration.Underline,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier
+                                                        .clickable { deepLinksApp = app }
+                                                        .padding(vertical = 2.dp)
+                                                )
+                                                Text(
+                                                    text = "· Граф: ${nodesCount} экр. / ${edgesCount} пер.",
+                                                    color = MxCyan.copy(alpha = 0.85f),
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                         Switch(
                                             checked = !app.isExcluded,
@@ -508,6 +537,50 @@ fun MacroExplorerDialog(onDismiss: () -> Unit) {
         }
     }
 
+    deepLinksApp?.let { app ->
+        AppDeepLinksDialog(
+            app = app,
+            onDismiss = { deepLinksApp = null },
+            onTestLink = { link ->
+                val opened = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(link.displayUri))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(intent)
+                }.isSuccess
+                if (!opened) {
+                    Toast.makeText(
+                        context,
+                        "Не удалось открыть ссылку: ${link.displayUri}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onAddToMacro = { link ->
+                scope.launch {
+                    val suffix = link.host.ifBlank { link.path }.trim('/')
+                    val shortTitle = if (suffix.isNotEmpty()) {
+                        "${app.appName}: $suffix"
+                    } else {
+                        "Ссылка ${app.appName}"
+                    }
+                    val record = SavedMacroRecord(
+                        id = 0L,
+                        title = shortTitle.take(60),
+                        voiceTrigger = "открой ${app.appName.lowercase()}",
+                        targetPackage = app.packageName,
+                        stepsJson = MacroStepJson.encode(
+                            listOf(MacroStepItem.OpenDeepLink(link.displayUri))
+                        )
+                    )
+                    MacroExplorerStore.saveMacro(context, record)
+                    deepLinksApp = null
+                    selectedTab = 1
+                    Toast.makeText(context, "Ссылка добавлена в новый макрос", Toast.LENGTH_SHORT).show()
+                }
+            }
+        )
+    }
+
     editingMacro?.let { macro ->
         MacroEditorDialog(
             macro = macro,
@@ -708,16 +781,232 @@ private fun MacroCorrectionDialog(
     }
 }
 
+private data class EditableMacroStep(
+    val uid: Long,
+    val item: MacroStepItem
+)
+
+private enum class MacroStepKind(val label: String) {
+    OPEN_APP("Открыть приложение"),
+    OPEN_DEEP_LINK("Открыть ссылку"),
+    CLICK_TEXT("Нажать кнопку"),
+    CLICK_ID("Нажать по ID"),
+    INPUT_TEXT("Ввести текст"),
+    SCROLL("Прокрутить"),
+    BACK("Назад"),
+    WAIT("Подождать")
+}
+
+private fun MacroStepItem.humanTitle(): String = when (this) {
+    is MacroStepItem.OpenApp -> MacroStepKind.OPEN_APP.label
+    is MacroStepItem.OpenDeepLink -> MacroStepKind.OPEN_DEEP_LINK.label
+    is MacroStepItem.ClickText -> MacroStepKind.CLICK_TEXT.label
+    is MacroStepItem.ClickId -> MacroStepKind.CLICK_ID.label
+    is MacroStepItem.InputText -> MacroStepKind.INPUT_TEXT.label
+    is MacroStepItem.Scroll -> MacroStepKind.SCROLL.label
+    MacroStepItem.Back -> MacroStepKind.BACK.label
+    is MacroStepItem.Wait -> MacroStepKind.WAIT.label
+}
+
+private fun MacroStepKind.createDefault(targetPackage: String): MacroStepItem = when (this) {
+    MacroStepKind.OPEN_APP -> MacroStepItem.OpenApp(targetPackage)
+    MacroStepKind.OPEN_DEEP_LINK -> MacroStepItem.OpenDeepLink("")
+    MacroStepKind.CLICK_TEXT -> MacroStepItem.ClickText("")
+    MacroStepKind.CLICK_ID -> MacroStepItem.ClickId("")
+    MacroStepKind.INPUT_TEXT -> MacroStepItem.InputText("", "")
+    MacroStepKind.SCROLL -> MacroStepItem.Scroll("down")
+    MacroStepKind.BACK -> MacroStepItem.Back
+    MacroStepKind.WAIT -> MacroStepItem.Wait(1000L)
+}
+
+@Composable
+private fun AppDeepLinksDialog(
+    app: ScannedAppRecord,
+    onDismiss: () -> Unit,
+    onTestLink: (MacroDeepLinkInfo) -> Unit,
+    onAddToMacro: (MacroDeepLinkInfo) -> Unit
+) {
+    val dialogColors = remember {
+        darkColorScheme(
+            primary = MxCyan,
+            onPrimary = MxBg,
+            secondary = MxGold,
+            onSecondary = MxBg,
+            background = MxBg,
+            surface = Color(0xFF11192B),
+            onSurface = Color(0xFFF5F7FA),
+            onSurfaceVariant = Color(0xFFB6C2D9),
+            outline = Color(0xFF2B3B58),
+            error = Color(0xFFEF4444)
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        MaterialTheme(colorScheme = dialogColors) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.93f)
+                    .fillMaxHeight(0.72f),
+                shape = RoundedCornerShape(22.dp),
+                color = MxBg,
+                border = BorderStroke(
+                    1.dp,
+                    Brush.horizontalGradient(listOf(MxCyan.copy(0.65f), MxGold.copy(0.55f)))
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Deep links: ${app.deepLinks.size}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFFF5F7FA),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${app.appName} · ${app.packageName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MxCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Закрыть", tint = Color(0xFFB6C2D9))
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+
+                    if (app.deepLinks.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Для этого приложения deep links не найдены.",
+                                color = Color(0xFFB6C2D9),
+                                fontSize = 13.sp
+                            )
+                        }
+                    } else {
+                        val uniqueLinks = remember(app.deepLinks) {
+                            app.deepLinks.distinctBy { "${it.displayUri}|${it.activityName}" }
+                        }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(
+                                items = uniqueLinks,
+                                key = { "${it.displayUri}|${it.activityName}" }
+                            ) { link ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MxCard,
+                                    border = BorderStroke(1.dp, Color(0xFF25344E))
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = link.displayUri,
+                                            color = MxCyan,
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (link.activityName.isNotBlank()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = link.activityName.substringAfterLast('.'),
+                                                color = Color(0xFFB6C2D9),
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { onTestLink(link) },
+                                                border = BorderStroke(1.dp, MxCyan.copy(alpha = 0.7f)),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = "Проверить",
+                                                    color = MxCyan,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                            Button(
+                                                onClick = { onAddToMacro(link) },
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = MxGold,
+                                                    contentColor = MxBg
+                                                ),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = "+ В макрос",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MacroEditorDialog(
     macro: SavedMacroRecord,
     onDismiss: () -> Unit,
     onSave: (SavedMacroRecord) -> Unit
 ) {
+    val initialDecode = remember(macro.id) { MacroStepJson.decode(macro.stepsJson) }
     var title by remember(macro.id) { mutableStateOf(macro.title) }
     var voiceTrigger by remember(macro.id) { mutableStateOf(macro.voiceTrigger) }
     var stepsJson by remember(macro.id) { mutableStateOf(macro.stepsJson) }
-    var errorText by remember(macro.id) { mutableStateOf<String?>(null) }
+    var editorTab by remember(macro.id) { mutableIntStateOf(if (initialDecode.isSuccess) 0 else 1) }
+    var nextStepUid by remember(macro.id) {
+        mutableLongStateOf((initialDecode.getOrNull()?.size ?: 0).toLong() + 1L)
+    }
+    var editableSteps by remember(macro.id) {
+        mutableStateOf(
+            initialDecode.getOrNull().orEmpty().mapIndexed { index, item ->
+                EditableMacroStep(uid = index.toLong() + 1L, item = item)
+            }
+        )
+    }
+    var showAddStepMenu by remember(macro.id) { mutableStateOf(false) }
+    var errorText by remember(macro.id) {
+        mutableStateOf(
+            initialDecode.exceptionOrNull()?.let {
+                "Не удалось разобрать JSON шагов: ${it.message ?: "проверьте синтаксис"}"
+            }
+        )
+    }
 
     val editorColors = remember {
         darkColorScheme(
@@ -728,10 +1017,38 @@ private fun MacroEditorDialog(
             background = MxBg,
             surface = Color(0xFF11192B),
             onSurface = Color(0xFFF5F7FA),
-            onSurfaceVariant = Color(0xFF94A3B8),
+            onSurfaceVariant = Color(0xFFB6C2D9),
             outline = Color(0xFF2B3B58),
             error = Color(0xFFEF4444)
         )
+    }
+
+    fun switchTab(target: Int) {
+        if (target == editorTab) return
+        if (target == 1) {
+            stepsJson = MacroStepJson.encode(editableSteps.map { it.item })
+            errorText = null
+            editorTab = 1
+        } else {
+            val raw = stepsJson.trim()
+            if (raw.isEmpty()) {
+                editableSteps = emptyList()
+                errorText = null
+                editorTab = 0
+                return
+            }
+            MacroStepJson.decode(raw).onSuccess { decoded ->
+                var uid = nextStepUid
+                editableSteps = decoded.map { item ->
+                    EditableMacroStep(uid = uid++, item = item)
+                }
+                nextStepUid = uid
+                errorText = null
+                editorTab = 0
+            }.onFailure { err ->
+                errorText = "Невалидный JSON шагов: ${err.message ?: "проверьте синтаксис"}"
+            }
+        }
     }
 
     Dialog(
@@ -742,7 +1059,7 @@ private fun MacroEditorDialog(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth(0.95f)
-                    .fillMaxHeight(0.84f),
+                    .fillMaxHeight(0.86f),
                 shape = RoundedCornerShape(24.dp),
                 color = MxBg,
                 border = BorderStroke(
@@ -778,6 +1095,37 @@ private fun MacroEditorDialog(
                         }
                     }
 
+                    Spacer(Modifier.height(6.dp))
+
+                    TabRow(
+                        selectedTabIndex = editorTab,
+                        containerColor = Color.Transparent,
+                        contentColor = MxGold
+                    ) {
+                        Tab(
+                            selected = editorTab == 0,
+                            onClick = { switchTab(0) },
+                            text = {
+                                Text(
+                                    text = "Шаги (${editableSteps.size})",
+                                    color = if (editorTab == 0) MxGold else Color(0xFFB6C2D9),
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                        Tab(
+                            selected = editorTab == 1,
+                            onClick = { switchTab(1) },
+                            text = {
+                                Text(
+                                    text = "JSON",
+                                    color = if (editorTab == 1) MxGold else Color(0xFFB6C2D9),
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
+
                     Spacer(Modifier.height(10.dp))
 
                     Column(
@@ -805,24 +1153,128 @@ private fun MacroEditorDialog(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        OutlinedTextField(
-                            value = stepsJson,
-                            onValueChange = {
-                                stepsJson = it
-                                if (errorText != null) errorText = null
-                            },
-                            label = { Text("Шаги (JSON)") },
-                            textStyle = TextStyle(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp,
-                                color = Color(0xFFE2E8F0)
-                            ),
-                            isError = errorText != null,
-                            minLines = 8,
-                            maxLines = 16,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (editorTab == 0) {
+                            if (editableSteps.isEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MxCard,
+                                    border = BorderStroke(1.dp, Color(0xFF25344E)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Шагов пока нет. Нажмите «+ Добавить шаг», чтобы собрать макрос.",
+                                        color = Color(0xFFB6C2D9),
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
+                            } else {
+                                editableSteps.forEachIndexed { idx, entry ->
+                                    androidx.compose.runtime.key(entry.uid) {
+                                        VisualMacroStepCard(
+                                            index = idx,
+                                            total = editableSteps.size,
+                                            step = entry.item,
+                                            onStepChange = { updatedItem ->
+                                                editableSteps = editableSteps.toMutableList().also { list ->
+                                                    list[idx] = entry.copy(item = updatedItem)
+                                                }
+                                                if (errorText != null) errorText = null
+                                            },
+                                            onMoveUp = {
+                                                if (idx > 0) {
+                                                    editableSteps = editableSteps.toMutableList().also { list ->
+                                                        val tmp = list[idx - 1]
+                                                        list[idx - 1] = list[idx]
+                                                        list[idx] = tmp
+                                                    }
+                                                }
+                                            },
+                                            onMoveDown = {
+                                                if (idx < editableSteps.lastIndex) {
+                                                    editableSteps = editableSteps.toMutableList().also { list ->
+                                                        val tmp = list[idx + 1]
+                                                        list[idx + 1] = list[idx]
+                                                        list[idx] = tmp
+                                                    }
+                                                }
+                                            },
+                                            onDelete = {
+                                                editableSteps = editableSteps.filterNot { it.uid == entry.uid }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { showAddStepMenu = true },
+                                    border = BorderStroke(1.dp, MxCyan.copy(alpha = 0.75f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = null,
+                                        tint = MxCyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Добавить шаг",
+                                        color = MxCyan,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showAddStepMenu,
+                                    onDismissRequest = { showAddStepMenu = false },
+                                    modifier = Modifier.background(Color(0xFF11192B))
+                                ) {
+                                    MacroStepKind.values().forEach { kind ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = kind.label,
+                                                    color = Color(0xFFF5F7FA),
+                                                    fontSize = 13.sp
+                                                )
+                                            },
+                                            onClick = {
+                                                val newStep = EditableMacroStep(
+                                                    uid = nextStepUid,
+                                                    item = kind.createDefault(macro.targetPackage)
+                                                )
+                                                nextStepUid += 1L
+                                                editableSteps = editableSteps + newStep
+                                                showAddStepMenu = false
+                                                errorText = null
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = stepsJson,
+                                onValueChange = {
+                                    stepsJson = it
+                                    if (errorText != null) errorText = null
+                                },
+                                label = { Text("Шаги (JSON)") },
+                                textStyle = TextStyle(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = Color(0xFFE2E8F0)
+                                ),
+                                isError = errorText != null,
+                                minLines = 8,
+                                maxLines = 16,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
 
                         if (errorText != null) {
                             Surface(
@@ -847,30 +1299,45 @@ private fun MacroEditorDialog(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = {
-                                val raw = stepsJson.trim()
-                                if (raw.isEmpty()) {
-                                    errorText = "JSON шагов пуст."
-                                    return@OutlinedButton
-                                }
-                                try {
-                                    stepsJson = JSONArray(raw).toString(2)
-                                    errorText = null
-                                } catch (e: Exception) {
-                                    errorText = "Ошибка JSON: ${e.message ?: "неверный формат массива"}"
-                                }
-                            },
-                            border = BorderStroke(1.dp, MxCyan.copy(alpha = 0.7f)),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = "Форматировать",
-                                color = MxCyan,
-                                maxLines = 1,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                        if (editorTab == 1) {
+                            OutlinedButton(
+                                onClick = {
+                                    val raw = stepsJson.trim()
+                                    if (raw.isEmpty()) {
+                                        errorText = "JSON шагов пуст."
+                                        return@OutlinedButton
+                                    }
+                                    try {
+                                        stepsJson = JSONArray(raw).toString(2)
+                                        errorText = null
+                                    } catch (e: Exception) {
+                                        errorText = "Ошибка JSON: ${e.message ?: "неверный формат массива"}"
+                                    }
+                                },
+                                border = BorderStroke(1.dp, MxCyan.copy(alpha = 0.7f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Форматировать",
+                                    color = MxCyan,
+                                    maxLines = 1,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onDismiss,
+                                border = BorderStroke(1.dp, Color(0xFF334155)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = "Отмена",
+                                    color = Color(0xFFCBD5E1),
+                                    maxLines = 1,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
 
                         Button(
@@ -880,7 +1347,17 @@ private fun MacroEditorDialog(
                                     errorText = "Укажите название макроса."
                                     return@Button
                                 }
-                                val rawSteps = stepsJson.trim()
+                                val rawSteps = if (editorTab == 0) {
+                                    if (editableSteps.isEmpty()) {
+                                        errorText = "Добавьте хотя бы один шаг."
+                                        return@Button
+                                    }
+                                    MacroStepJson.encode(editableSteps.map { it.item }).also {
+                                        stepsJson = it
+                                    }
+                                } else {
+                                    stepsJson.trim()
+                                }
                                 val decoded = MacroStepJson.decode(rawSteps)
                                 decoded.onSuccess { steps ->
                                     if (steps.isEmpty()) {
@@ -913,6 +1390,203 @@ private fun MacroEditorDialog(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisualMacroStepCard(
+    index: Int,
+    total: Int,
+    step: MacroStepItem,
+    onStepChange: (MacroStepItem) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MxCard,
+        border = BorderStroke(1.dp, Color(0xFF25344E)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MxGold.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, MxGold.copy(alpha = 0.55f))
+                ) {
+                    Text(
+                        text = "${index + 1}",
+                        color = MxGold,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = step.humanTitle(),
+                    color = Color(0xFFF5F7FA),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onMoveUp,
+                    enabled = index > 0,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = "Выше",
+                        tint = if (index > 0) MxCyan else Color(0xFF475569),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onMoveDown,
+                    enabled = index < total - 1,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = "Ниже",
+                        tint = if (index < total - 1) MxCyan else Color(0xFF475569),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Удалить шаг",
+                        tint = Color(0xFFEF4444),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            when (step) {
+                is MacroStepItem.OpenApp -> {
+                    OutlinedTextField(
+                        value = step.packageName,
+                        onValueChange = { onStepChange(step.copy(packageName = it)) },
+                        label = { Text("Пакет приложения", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                is MacroStepItem.OpenDeepLink -> {
+                    OutlinedTextField(
+                        value = step.uri,
+                        onValueChange = { onStepChange(step.copy(uri = it)) },
+                        label = { Text("Ссылка (URI)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                is MacroStepItem.ClickText -> {
+                    OutlinedTextField(
+                        value = step.text,
+                        onValueChange = { onStepChange(step.copy(text = it)) },
+                        label = { Text("Текст кнопки", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                is MacroStepItem.ClickId -> {
+                    OutlinedTextField(
+                        value = step.viewId,
+                        onValueChange = { onStepChange(step.copy(viewId = it)) },
+                        label = { Text("ID элемента", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                is MacroStepItem.InputText -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = step.viewIdOrHint,
+                            onValueChange = { onStepChange(step.copy(viewIdOrHint = it)) },
+                            label = { Text("Поле (ID или подсказка)", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = step.value,
+                            onValueChange = { onStepChange(step.copy(value = it)) },
+                            label = { Text("Текст для ввода", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                is MacroStepItem.Scroll -> {
+                    val isDown = !step.direction.equals("up", ignoreCase = true)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onStepChange(step.copy(direction = "down")) },
+                            border = BorderStroke(1.dp, if (isDown) MxCyan else Color(0xFF334155)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Вниз",
+                                color = if (isDown) MxCyan else Color(0xFFB6C2D9),
+                                fontSize = 12.sp,
+                                fontWeight = if (isDown) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onStepChange(step.copy(direction = "up")) },
+                            border = BorderStroke(1.dp, if (!isDown) MxCyan else Color(0xFF334155)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Вверх",
+                                color = if (!isDown) MxCyan else Color(0xFFB6C2D9),
+                                fontSize = 12.sp,
+                                fontWeight = if (!isDown) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+                MacroStepItem.Back -> {
+                    Text(
+                        text = "Возврат на предыдущий экран",
+                        color = Color(0xFFB6C2D9),
+                        fontSize = 12.sp
+                    )
+                }
+                is MacroStepItem.Wait -> {
+                    OutlinedTextField(
+                        value = if (step.ms == 0L) "" else step.ms.toString(),
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }
+                            val ms = digits.toLongOrNull()?.coerceIn(0L, 60_000L) ?: 0L
+                            onStepChange(step.copy(ms = ms))
+                        },
+                        label = { Text("Пауза (мс)", fontSize = 11.sp) },
+                        placeholder = { Text("1000", fontSize = 12.sp) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }

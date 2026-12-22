@@ -192,12 +192,12 @@ fun AppContent(
     val appBarContentColor =
             if (forceAppBarContentColor) {
                 when (appBarContentColorMode) {
-                    UserPreferencesManager.APP_BAR_CONTENT_COLOR_MODE_LIGHT -> Color.White
-                    UserPreferencesManager.APP_BAR_CONTENT_COLOR_MODE_DARK -> Color.Black
-                    else -> MaterialTheme.colorScheme.onPrimary
+                    UserPreferencesManager.APP_BAR_CONTENT_COLOR_MODE_LIGHT -> Color(0xFFF5F7FA)
+                    UserPreferencesManager.APP_BAR_CONTENT_COLOR_MODE_DARK -> Color(0xFF070C18)
+                    else -> Color(0xFFF5F7FA)
                 }
             } else {
-                MaterialTheme.colorScheme.onPrimary
+                Color(0xFFF5F7FA)
             }
 
     // 获取聊天历史管理器
@@ -355,7 +355,7 @@ fun AppContent(
                         when {
                             toolbarTransparent -> Color.Transparent
                             useCustomAppBarColor && customAppBarColor != null -> Color(customAppBarColor)
-                            else -> MaterialTheme.colorScheme.primary
+                            else -> Color(0xFF0B1222)
                         },
                         titleContentColor = appBarContentColor,
                         navigationIconContentColor = appBarContentColor,

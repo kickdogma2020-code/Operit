@@ -2,6 +2,7 @@ package com.ai.assistance.operit.ui.features.toolbox.screens
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import com.ai.assistance.operit.ui.components.CustomScaffold
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -58,13 +60,19 @@ fun ToolboxScreen(
         onNavigationEntrySelected: (NavigationEntrySpec) -> Unit
 ) {
         val navigationModel = LocalAppNavigationModel.current
+        val tokenConfigTitle = stringResource(R.string.token_config)
         val toolboxEntries =
-                remember(navigationModel) {
+                remember(navigationModel, tokenConfigTitle) {
                         navigationModel
                                 ?.navigationEntries
                                 .orEmpty()
                                 .filter { entry ->
-                                        entry.surface == NavigationSurface.TOOLBOX
+                                        entry.surface == NavigationSurface.TOOLBOX &&
+                                                !entry.entryId.contains("token_config", ignoreCase = true) &&
+                                                !entry.entryId.contains("tokenconfig", ignoreCase = true) &&
+                                                !entry.entryId.contains("get_api_key", ignoreCase = true) &&
+                                                !entry.title.equals(tokenConfigTitle, ignoreCase = true) &&
+                                                !entry.title.equals("Получить ключ API", ignoreCase = true)
                                 }
                 }
         val tools =
@@ -82,7 +90,7 @@ fun ToolboxScreen(
                         }
                 }
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().background(Color(0xFF070C18))) {
                 LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 156.dp),
                         contentPadding = PaddingValues(12.dp),
@@ -129,13 +137,17 @@ fun ToolCard(tool: Tool) {
                 },
                 modifier = Modifier.fillMaxWidth().height(156.dp).scale(scale),
                 colors =
-                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        CardDefaults.cardColors(
+                                containerColor = Color(0xFF11192B),
+                                contentColor = Color(0xFFF5F7FA)
+                        ),
+                border = BorderStroke(1.dp, Color(0xFF263653)),
                 elevation =
                         CardDefaults.cardElevation(
                                 defaultElevation = 2.dp,
-                                pressedElevation = 8.dp
+                                pressedElevation = 6.dp
                         ),
-                shape = RoundedCornerShape(12.dp)
+                shape = RoundedCornerShape(14.dp)
         ) {
                 // 卡片内容
                 Column(
@@ -150,7 +162,7 @@ fun ToolCard(tool: Tool) {
                                         Modifier.size(48.dp)
                                                 .clip(CircleShape)
                                                 .background(
-                                                        color = MaterialTheme.colorScheme.primaryContainer
+                                                        color = Color(0xFF16243B)
                                                 )
                                                 .padding(8.dp)
                         ) {
@@ -158,7 +170,7 @@ fun ToolCard(tool: Tool) {
                                         imageVector = tool.icon,
                                         contentDescription = tool.name,
                                         modifier = Modifier.size(24.dp),
-                                        tint = MaterialTheme.colorScheme.primary
+                                        tint = Color(0xFF4EE2EC)
                                 )
                         }
 
@@ -166,6 +178,7 @@ fun ToolCard(tool: Tool) {
                                 text = tool.name,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF5F7FA),
                                 textAlign = TextAlign.Center,
                                 minLines = 1,
                                 maxLines = 2,
@@ -176,7 +189,7 @@ fun ToolCard(tool: Tool) {
                                 Text(
                                         text = description,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = Color(0xFFB6C2D9),
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier.padding(horizontal = 2.dp),
                                         minLines = 1,
