@@ -1,4 +1,4 @@
-package com.ai.assistance.operit.ui.features.chat.components
+﻿package com.ai.assistance.operit.ui.features.chat.components
 
 import android.Manifest
 import android.content.Context
@@ -304,7 +304,6 @@ fun AvaJarvisHomeView(
         hasQueuedFirstSentence = false
         isStandbyMode = true
         isVoiceListening = false
-        runCatching { speechRecognizer?.stopListening() }
         runCatching { currentOnStopSpeaking?.invoke() }
         if (currentIsLoading) {
             runCatching { currentOnCancelMessage() }
