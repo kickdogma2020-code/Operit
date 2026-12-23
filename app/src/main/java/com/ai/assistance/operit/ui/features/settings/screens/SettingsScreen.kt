@@ -231,7 +231,8 @@ fun SettingsScreen(
                 scope.launch {
                     accessibilityEnabled =
                         runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false) ||
-                            runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)
+                            runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false) ||
+                            isAvaAccessibilityInSecureSettings(context)
                     correctionRules = AvaLearningMemoryManager.getRules(context)
                 }
                 overlayEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
@@ -249,7 +250,8 @@ fun SettingsScreen(
         MacroExplorerStore.ensureLoaded(context)
         accessibilityEnabled =
             runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false) ||
-                runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)
+                runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false) ||
+                isAvaAccessibilityInSecureSettings(context)
         val cfgId = functionalConfigManager.getConfigIdForFunction(FunctionType.CHAT)
         activeConfigId = cfgId
         modelConfigManager.getModelConfig(cfgId)?.let { cfg ->
@@ -1586,3 +1588,19 @@ private fun applyCinemaRoutine(context: Context) {
     val msg = if (notes.isEmpty()) "Режим кино включён" else "Режим кино: ${notes.joinToString(", ")}"
     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 }
+
+
+private fun isAvaAccessibilityInSecureSettings(context: android.content.Context): Boolean =
+    runCatching {
+        val enabled = Settings.Secure.getInt(
+            context.contentResolver,
+            Settings.Secure.ACCESSIBILITY_ENABLED,
+            0
+        ) == 1
+        if (!enabled) return@runCatching false
+        val services = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        services.contains(context.packageName, ignoreCase = true)
+    }.getOrDefault(false)

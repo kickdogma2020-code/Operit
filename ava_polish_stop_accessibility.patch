@@ -1,0 +1,79 @@
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+index f590ea8..e9fb1f4 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+@@ -303,6 +303,8 @@ fun AvaJarvisHomeView(
+         streamedSentenceCount = 0
+         hasQueuedFirstSentence = false
+         isStandbyMode = true
++        isVoiceListening = false
++        runCatching { speechRecognizer?.stopListening() }
+         runCatching { currentOnStopSpeaking?.invoke() }
+         if (currentIsLoading) {
+             runCatching { currentOnCancelMessage() }
+@@ -2868,12 +2870,20 @@ private suspend fun fetchQuickWeatherReply(
+ private const val AVA_DASHBOARD_PREFS = "ava_dashboard_cache"
+ private const val AVA_KEY_CACHED_WEATHER = "cached_weather_short"
+ 
+-private val AVA_STOP_PHRASES = setOf("помолчи", "стоп", "тихо", "хватит")
++private val AVA_STOP_PHRASES = setOf(
++    "помолчи", "молчи", "замолчи", "стоп", "тихо", "тише",
++    "хватит", "отбой", "перестань", "пауза"
++)
+ 
+ private fun isAvaStopPhrase(rawText: String): Boolean {
+     val normalized = normalizeLocalCommand(rawText)
++        .replace(Regex("[,.;:!?…]+"), " ")
++        .replace(Regex("\\s+"), " ")
++        .trim()
+         .removePrefix("ава ")
+         .removePrefix("ava ")
++        .removeSuffix(" ава")
++        .removeSuffix(" ava")
+         .trim()
+     if (normalized.isEmpty()) return false
+     return normalized in AVA_STOP_PHRASES
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
+index dcfbb80..a96555c 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/settings/screens/SettingsScreen.kt
+@@ -231,7 +231,8 @@ fun SettingsScreen(
+                 scope.launch {
+                     accessibilityEnabled =
+                         runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false) ||
+-                            runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)
++                            runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false) ||
++                            isAvaAccessibilityInSecureSettings(context)
+                     correctionRules = AvaLearningMemoryManager.getRules(context)
+                 }
+                 overlayEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(context)
+@@ -249,7 +250,8 @@ fun SettingsScreen(
+         MacroExplorerStore.ensureLoaded(context)
+         accessibilityEnabled =
+             runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false) ||
+-                runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)
++                runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false) ||
++                isAvaAccessibilityInSecureSettings(context)
+         val cfgId = functionalConfigManager.getConfigIdForFunction(FunctionType.CHAT)
+         activeConfigId = cfgId
+         modelConfigManager.getModelConfig(cfgId)?.let { cfg ->
+@@ -1586,3 +1588,19 @@ private fun applyCinemaRoutine(context: Context) {
+     val msg = if (notes.isEmpty()) "Режим кино включён" else "Режим кино: ${notes.joinToString(", ")}"
+     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+ }
++
++
++private fun isAvaAccessibilityInSecureSettings(context: android.content.Context): Boolean =
++    runCatching {
++        val enabled = Settings.Secure.getInt(
++            context.contentResolver,
++            Settings.Secure.ACCESSIBILITY_ENABLED,
++            0
++        ) == 1
++        if (!enabled) return@runCatching false
++        val services = Settings.Secure.getString(
++            context.contentResolver,
++            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
++        ).orEmpty()
++        services.contains(context.packageName, ignoreCase = true)
++    }.getOrDefault(false)

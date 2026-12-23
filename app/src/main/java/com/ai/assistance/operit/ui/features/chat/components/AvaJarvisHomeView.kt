@@ -303,6 +303,8 @@ fun AvaJarvisHomeView(
         streamedSentenceCount = 0
         hasQueuedFirstSentence = false
         isStandbyMode = true
+        isVoiceListening = false
+        runCatching { speechRecognizer?.stopListening() }
         runCatching { currentOnStopSpeaking?.invoke() }
         if (currentIsLoading) {
             runCatching { currentOnCancelMessage() }
@@ -2868,12 +2870,20 @@ private suspend fun fetchQuickWeatherReply(
 private const val AVA_DASHBOARD_PREFS = "ava_dashboard_cache"
 private const val AVA_KEY_CACHED_WEATHER = "cached_weather_short"
 
-private val AVA_STOP_PHRASES = setOf("помолчи", "стоп", "тихо", "хватит")
+private val AVA_STOP_PHRASES = setOf(
+    "помолчи", "молчи", "замолчи", "стоп", "тихо", "тише",
+    "хватит", "отбой", "перестань", "пауза"
+)
 
 private fun isAvaStopPhrase(rawText: String): Boolean {
     val normalized = normalizeLocalCommand(rawText)
+        .replace(Regex("[,.;:!?…]+"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
         .removePrefix("ава ")
         .removePrefix("ava ")
+        .removeSuffix(" ава")
+        .removeSuffix(" ava")
         .trim()
     if (normalized.isEmpty()) return false
     return normalized in AVA_STOP_PHRASES
