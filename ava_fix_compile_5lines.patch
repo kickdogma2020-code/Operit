@@ -1,0 +1,75 @@
+diff --git a/app/src/main/java/com/ai/assistance/operit/core/tools/agent/AvaAutopilotEngine.kt b/app/src/main/java/com/ai/assistance/operit/core/tools/agent/AvaAutopilotEngine.kt
+index 3d14640..fa10fc9 100644
+--- a/app/src/main/java/com/ai/assistance/operit/core/tools/agent/AvaAutopilotEngine.kt
++++ b/app/src/main/java/com/ai/assistance/operit/core/tools/agent/AvaAutopilotEngine.kt
+@@ -455,9 +455,6 @@ object AvaAutopilotEngine {
+         if (runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)) {
+             return true
+         }
+-        if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) {
+-            return true
+-        }
+         return runCatching {
+             val enabled = Settings.Secure.getInt(
+                 context.contentResolver,
+diff --git a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroStepRunner.kt b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroStepRunner.kt
+index b7d7210..2ff7ffc 100644
+--- a/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroStepRunner.kt
++++ b/app/src/main/java/com/ai/assistance/operit/macroexplorer/MacroStepRunner.kt
+@@ -285,9 +285,6 @@ class MacroStepRunner(
+         runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)
+ 
+     private fun isAccessibilityEnabledInSystem(): Boolean {
+-        if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) {
+-            return true
+-        }
+         return runCatching {
+             val enabled = Settings.Secure.getInt(
+                 context.contentResolver,
+diff --git a/app/src/main/java/com/ai/assistance/operit/services/floating/AvaAutopilotOverlayService.kt b/app/src/main/java/com/ai/assistance/operit/services/floating/AvaAutopilotOverlayService.kt
+index 026a2fd..531dd19 100644
+--- a/app/src/main/java/com/ai/assistance/operit/services/floating/AvaAutopilotOverlayService.kt
++++ b/app/src/main/java/com/ai/assistance/operit/services/floating/AvaAutopilotOverlayService.kt
+@@ -358,7 +358,6 @@ private fun isFalseAccessibilityErrorInHud(text: String, context: Context): Bool
+             lower.contains("отключ")
+     if (!looksLikeError) return false
+     if (runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)) return true
+-    if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) return true
+     return runCatching {
+         val enabled = Settings.Secure.getInt(
+             context.contentResolver,
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+index 08e1e08..f590ea8 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/components/AvaJarvisHomeView.kt
+@@ -3275,9 +3275,6 @@ private fun isAvaAccessibilityEnabledInSystem(context: Context): Boolean {
+     if (runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)) {
+         return true
+     }
+-    if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) {
+-        return true
+-    }
+     return runCatching {
+         val enabled = Settings.Secure.getInt(
+             context.contentResolver,
+diff --git a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/viewmodel/ChatViewModel.kt b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/viewmodel/ChatViewModel.kt
+index 052f6b8..d820bb8 100644
+--- a/app/src/main/java/com/ai/assistance/operit/ui/features/chat/viewmodel/ChatViewModel.kt
++++ b/app/src/main/java/com/ai/assistance/operit/ui/features/chat/viewmodel/ChatViewModel.kt
+@@ -512,14 +512,14 @@ class ChatViewModel(private val context: Context) : ViewModel() {
+                     override fun getReplyToMessage(): ChatMessage? = replyToMessage.value
+                 }
+         )
+-        mainChatCore.setSpeakMessageHandler { content ->
++        mainChatCore.setSpeakMessageHandler { content, interrupt ->
+             val streamedRecently =
+                 lastStreamedSpeechTimestampMs > 0L &&
+                     (System.currentTimeMillis() - lastStreamedSpeechTimestampMs) < 15_000L
+             if (streamedRecently) {
+                 logSpeechState("speakMessage.skipDuplicateStreamed", "len=${content.length}")
+             } else {
+-                speakMessage(content)
++                speakMessage(content, interrupt = interrupt)
+             }
+         }
+         mainChatCore.setOnEnhancedAiServiceReady { service ->

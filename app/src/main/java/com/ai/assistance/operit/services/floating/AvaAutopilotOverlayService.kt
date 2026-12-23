@@ -358,7 +358,6 @@ private fun isFalseAccessibilityErrorInHud(text: String, context: Context): Bool
             lower.contains("отключ")
     if (!looksLikeError) return false
     if (runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)) return true
-    if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) return true
     return runCatching {
         val enabled = Settings.Secure.getInt(
             context.contentResolver,

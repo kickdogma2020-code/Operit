@@ -512,14 +512,14 @@ class ChatViewModel(private val context: Context) : ViewModel() {
                     override fun getReplyToMessage(): ChatMessage? = replyToMessage.value
                 }
         )
-        mainChatCore.setSpeakMessageHandler { content ->
+        mainChatCore.setSpeakMessageHandler { content, interrupt ->
             val streamedRecently =
                 lastStreamedSpeechTimestampMs > 0L &&
                     (System.currentTimeMillis() - lastStreamedSpeechTimestampMs) < 15_000L
             if (streamedRecently) {
                 logSpeechState("speakMessage.skipDuplicateStreamed", "len=${content.length}")
             } else {
-                speakMessage(content)
+                speakMessage(content, interrupt = interrupt)
             }
         }
         mainChatCore.setOnEnhancedAiServiceReady { service ->

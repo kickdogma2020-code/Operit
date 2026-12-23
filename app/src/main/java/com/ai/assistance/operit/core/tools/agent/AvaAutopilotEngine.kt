@@ -455,9 +455,6 @@ object AvaAutopilotEngine {
         if (runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)) {
             return true
         }
-        if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) {
-            return true
-        }
         return runCatching {
             val enabled = Settings.Secure.getInt(
                 context.contentResolver,
