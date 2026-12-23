@@ -118,8 +118,10 @@ import com.ai.assistance.operit.data.model.ChatMessage
 import com.ai.assistance.operit.data.model.PromptFunctionType
 import com.ai.assistance.operit.macroexplorer.AvaFastChatPrefs
 import com.ai.assistance.operit.macroexplorer.MacroExecutionResult
+import com.ai.assistance.operit.macroexplorer.MacroExplorerDialog
 import com.ai.assistance.operit.macroexplorer.MacroExplorerStore
 import com.ai.assistance.operit.macroexplorer.MacroOverlayController
+import com.ai.assistance.operit.macroexplorer.MacroStepOutcome
 import com.ai.assistance.operit.macroexplorer.MacroStepRunner
 import android.view.HapticFeedbackConstants
 import androidx.compose.runtime.rememberUpdatedState
@@ -129,11 +131,35 @@ import androidx.compose.ui.platform.LocalView
 import com.ai.assistance.operit.macroexplorer.SavedMacroRecord
 import com.ai.assistance.operit.macroexplorer.ScannedAppRecord
 import com.ai.assistance.operit.macroexplorer.buildMacroFailureSituation
+import android.provider.Settings
+import com.ai.assistance.operit.data.repository.UIHierarchyManager
+import com.ai.assistance.operit.services.AvaAccessibilityService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import android.app.ActivityManager
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Environment
+import android.os.StatFs
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // Премиум-палитра AVA (Edge-to-Edge Glassmorphism)
@@ -166,16 +192,21 @@ fun AvaJarvisHomeView(
     onSettingsClick: (() -> Unit)? = null,
     onPipClick: (() -> Unit)? = null,
     onSendTextMessage: ((String, PromptFunctionType) -> Unit)? = null,
-    errorMessage: String? = null
+    errorMessage: String? = null,
+    onSpeakText: ((String) -> Unit)? = null,
+    onEnqueueSpeech: ((text: String, interrupt: Boolean) -> Unit)? = null,
+    onStopSpeaking: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val autopilotState by AvaAutopilotStateHolder.state.collectAsState()
+    val macroList by MacroExplorerStore.macros.collectAsState()
     val isFastResponseEnabled by AvaFastChatPrefs.fastResponseEnabled.collectAsState()
     val continueConversationEnabled by AvaFastChatPrefs.continueConversationEnabled.collectAsState()
 
     var isTextInputVisible by remember { mutableStateOf(false) }
+    var showSkillsDialog by remember { mutableStateOf(false) }
     var isVoiceListening by remember { mutableStateOf(false) }
     var liveTranscript by remember { mutableStateOf("") }
     var pendingVoicePrompt by remember { mutableStateOf("") }
@@ -198,20 +229,96 @@ fun AvaJarvisHomeView(
     var lastScenarioDismissed by remember { mutableStateOf(false) }
     var showAutopilotCorrectionCard by remember { mutableStateOf(false) }
     var macroFailurePair by remember { mutableStateOf<Pair<String, MacroExecutionResult>?>(null) }
+    var lastFailedMacroId by remember { mutableStateOf<Long?>(null) }
+    var lastFailedMacroResult by remember { mutableStateOf<MacroExecutionResult?>(null) }
+    var editMacroTarget by remember { mutableStateOf<Pair<Long, Int?>?>(null) }
     var macroCorrectionDraft by remember { mutableStateOf("") }
+    var localAssistantReply by remember { mutableStateOf<String?>(null) }
+    var localAssistantHint by remember { mutableStateOf<String?>(null) }
+    var isCheckingWeather by remember { mutableStateOf(false) }
+    var isSearchingWeb by remember { mutableStateOf(false) }
+    var isStandbyMode by remember { mutableStateOf(false) }
+    var lastStopPhraseAtMs by remember { mutableStateOf(0L) }
+    var lastLoggedAssistantRaw by remember { mutableStateOf("") }
+    var recentEvents by remember { mutableStateOf<List<AvaDashboardEvent>>(emptyList()) }
+    var dashboardTelemetry by remember { mutableStateOf(readAvaDashboardTelemetry(context)) }
+    var streamingSpeechActive by remember { mutableStateOf(false) }
+    var streamedSentenceCount by remember { mutableIntStateOf(0) }
+    var hasQueuedFirstSentence by remember { mutableStateOf(false) }
 
     val currentOnSendTextMessage by rememberUpdatedState(onSendTextMessage)
     val currentOnUserMessageChange by rememberUpdatedState(onUserMessageChange)
     val currentOnSendMessage by rememberUpdatedState(onSendMessage)
+    val currentOnCancelMessage by rememberUpdatedState(onCancelMessage)
+    val currentOnSpeakText by rememberUpdatedState(onSpeakText)
+    val currentOnEnqueueSpeech by rememberUpdatedState(onEnqueueSpeech)
+    val currentOnStopSpeaking by rememberUpdatedState(onStopSpeaking)
     val currentUserMessage by rememberUpdatedState(userMessage)
     val currentChatHistory by rememberUpdatedState(chatHistory)
     val currentIsLoading by rememberUpdatedState(isLoading)
     val currentErrorMessage by rememberUpdatedState(errorMessage)
     val currentIsSpeaking by rememberUpdatedState(isSpeaking)
+    val currentIsAutopilotMode by rememberUpdatedState(isAutopilotMode)
     val currentContinueConversation by rememberUpdatedState(continueConversationEnabled)
     val currentAutopilotRunning by rememberUpdatedState(autopilotState.isRunning)
 
+    val hasFalseAutopilotAccessibilityError = remember(autopilotState.statusText, autopilotState.lastStoppedContext) {
+        (isFalseAccessibilityErrorText(autopilotState.statusText, context) ||
+            isFalseAccessibilityErrorText(autopilotState.lastStoppedContext, context))
+    }
+    LaunchedEffect(hasFalseAutopilotAccessibilityError) {
+        if (hasFalseAutopilotAccessibilityError) {
+            runCatching { AvaAutopilotStateHolder.clearStoppedPrompt() }
+        }
+    }
+    val effectiveAutopilotStatusText =
+        if (isFalseAccessibilityErrorText(autopilotState.statusText, context)) "" else autopilotState.statusText
+    val effectiveAutopilotStoppedContext =
+        if (isFalseAccessibilityErrorText(autopilotState.lastStoppedContext, context)) "" else autopilotState.lastStoppedContext
+
+    fun recordDashboardEvent(kind: String, detail: String) {
+        val cleanDetail = detail.replace(AvaWhitespaceRegex, " ").trim().take(54)
+        val entry = AvaDashboardEvent(
+            time = SimpleDateFormat("HH:mm", Locale("ru", "RU")).format(Date()),
+            kind = kind,
+            detail = cleanDetail
+        )
+        recentEvents = (listOf(entry) + recentEvents).take(3)
+    }
+
+    fun triggerStandbyFromStopPhrase(phrase: String) {
+        val now = System.currentTimeMillis()
+        val isDuplicate = (now - lastStopPhraseAtMs) < 1200L
+        lastStopPhraseAtMs = now
+        activeRequestToken += 1
+        isSearchingWeb = false
+        isCheckingWeather = false
+        awaitingResponse = false
+        hadStartedLoading = false
+        pendingVoicePrompt = ""
+        requestErrorText = null
+        localAssistantReply = null
+        localAssistantHint = null
+        streamingSpeechActive = false
+        streamedSentenceCount = 0
+        hasQueuedFirstSentence = false
+        isStandbyMode = true
+        runCatching { currentOnStopSpeaking?.invoke() }
+        if (currentIsLoading) {
+            runCatching { currentOnCancelMessage() }
+        }
+        if (isMacroRunning) {
+            activeMacroRunner?.cancel()
+            runCatching { AvaAutopilotStateHolder.requestStop() }
+        }
+        if (!isDuplicate) {
+            recordDashboardEvent("Ответ", "Стоп · «$phrase» → STANDBY")
+        }
+    }
+
     fun runVoiceMacro(macro: SavedMacroRecord) {
+        isStandbyMode = false
+        recordDashboardEvent("Макрос", macro.title)
         scope.launch {
             val runner = MacroStepRunner(context, MacroOverlayController(context))
             activeMacroRunner = runner
@@ -223,6 +330,8 @@ fun AvaJarvisHomeView(
             macroStatusText = "Старт: ${macro.title}"
             lastScenarioText = macroStatusText
             macroFailurePair = null
+            lastFailedMacroId = null
+            lastFailedMacroResult = null
             showAutopilotCorrectionCard = false
             tryMirrorMacroStatusToAutopilot(
                 isRunning = true,
@@ -284,6 +393,11 @@ fun AvaJarvisHomeView(
             if (!res.succeeded) {
                 macroCorrectionDraft = ""
                 macroFailurePair = macro.title to res
+                lastFailedMacroId = macro.id
+                lastFailedMacroResult = res
+            } else {
+                lastFailedMacroId = null
+                lastFailedMacroResult = null
             }
         }
     }
@@ -295,15 +409,139 @@ fun AvaJarvisHomeView(
         val cleaned = rawText.trim()
         if (cleaned.isEmpty()) return false
 
+        // 0. Мгновенный перехват стоп-фраз: немедленно глушим TTS и переводим сферу в STANDBY
+        if (isAvaStopPhrase(cleaned)) {
+            if (clearFieldAfterDirectSend) {
+                currentOnUserMessageChange(TextFieldValue(""))
+            }
+            triggerStandbyFromStopPhrase(cleaned)
+            return true
+        }
+
+        isStandbyMode = false
+
+        // 0b. Быстрое сохранение заметок «запомни на потом …» / «отложи …» и фактов «запомни …»
+        val deferredMatch = Regex("^(?:ава[,\\s]+)?(?:запомни\\s+на\\s+потом|отложи(?:\\s+на\\s+потом)?)[\\s:,-]+(.+)$", RegexOption.IGNORE_CASE)
+            .find(cleaned)
+        if (deferredMatch != null) {
+            val noteText = deferredMatch.groupValues[1].trim()
+            if (noteText.isNotEmpty()) {
+                AvaFastChatPrefs.addDeferredNote(context, noteText)
+                if (clearFieldAfterDirectSend) {
+                    currentOnUserMessageChange(TextFieldValue(""))
+                }
+                val reply = "Отложила в память: $noteText."
+                lastLocalCommandText = cleaned
+                lastFailedMacroId = null
+                lastFailedMacroResult = null
+                localAssistantHint = "Отложено • Память AVA"
+                localAssistantReply = reply
+                requestErrorText = null
+                awaitingResponse = false
+                pendingVoicePrompt = ""
+                isCheckingWeather = false
+                isSearchingWeb = false
+                recordDashboardEvent("Запрос", cleaned)
+                recordDashboardEvent("Ответ", reply)
+                currentOnSpeakText?.invoke(sanitizeAvaTextForTts(reply))
+                return true
+            }
+        }
+        val factMatch = Regex("^(?:ава[,\\s]+)?запомни(?:\\s+что|\\s+факт)?[\\s:,-]+(.+)$", RegexOption.IGNORE_CASE)
+            .find(cleaned)
+        if (factMatch != null && !cleaned.lowercase().contains("на потом")) {
+            val factText = factMatch.groupValues[1].trim()
+            if (factText.isNotEmpty() && !factText.equals("это", ignoreCase = true)) {
+                AvaFastChatPrefs.addFact(context, factText)
+                if (clearFieldAfterDirectSend) {
+                    currentOnUserMessageChange(TextFieldValue(""))
+                }
+                val reply = "Запомнила: $factText."
+                lastLocalCommandText = cleaned
+                lastFailedMacroId = null
+                lastFailedMacroResult = null
+                localAssistantHint = "Факт • Память AVA"
+                localAssistantReply = reply
+                requestErrorText = null
+                awaitingResponse = false
+                pendingVoicePrompt = ""
+                isCheckingWeather = false
+                isSearchingWeb = false
+                recordDashboardEvent("Запрос", cleaned)
+                recordDashboardEvent("Ответ", reply)
+                currentOnSpeakText?.invoke(sanitizeAvaTextForTts(reply))
+                return true
+            }
+        }
+
+        // 1. Мгновенный локальный ответ о времени, дате и дне недели (0 мс, без LLM)
+        val dateTimeReply = buildLocalDateTimeReply(cleaned)
+        if (dateTimeReply != null) {
+            if (clearFieldAfterDirectSend) {
+                currentOnUserMessageChange(TextFieldValue(""))
+            }
+            lastLocalCommandText = cleaned
+            lastFailedMacroId = null
+            lastFailedMacroResult = null
+            localAssistantHint = "Локальный ответ • 0 мс"
+            localAssistantReply = dateTimeReply
+            requestErrorText = null
+            awaitingResponse = false
+            pendingVoicePrompt = ""
+            isCheckingWeather = false
+            isSearchingWeb = false
+            streamingSpeechActive = false
+            streamedSentenceCount = 0
+            hasQueuedFirstSentence = false
+            recordDashboardEvent("Запрос", cleaned)
+            recordDashboardEvent("Ответ", dateTimeReply)
+            currentOnSpeakText?.invoke(sanitizeAvaTextForTts(dateTimeReply))
+            return true
+        }
+
+        // 2. Быстрый локальный запрос погоды без ключа (wttr.in, таймаут 4 сек, город из настроек)
+        val defaultCity = AvaFastChatPrefs.getWeatherCity(context)
+        val weatherCity = extractWeatherCityQuery(cleaned, defaultCity)
+        if (weatherCity != null) {
+            if (clearFieldAfterDirectSend) {
+                currentOnUserMessageChange(TextFieldValue(""))
+            }
+            lastLocalCommandText = cleaned
+            lastFailedMacroId = null
+            lastFailedMacroResult = null
+            requestErrorText = null
+            awaitingResponse = false
+            pendingVoicePrompt = ""
+            streamingSpeechActive = false
+            streamedSentenceCount = 0
+            hasQueuedFirstSentence = false
+            isSearchingWeb = false
+            isCheckingWeather = true
+            localAssistantHint = "Погода онлайн"
+            localAssistantReply = "Проверяю погоду…"
+            recordDashboardEvent("Запрос", cleaned)
+
+            val weatherReply = fetchQuickWeatherReply(context, weatherCity)
+            dashboardTelemetry = readAvaDashboardTelemetry(context)
+            isCheckingWeather = false
+            localAssistantHint = "Погода • ${weatherCity.displayName}"
+            localAssistantReply = weatherReply
+            recordDashboardEvent("Ответ", weatherReply)
+            currentOnSpeakText?.invoke(sanitizeAvaTextForTts(weatherReply))
+            return true
+        }
+
         MacroExplorerStore.ensureLoaded(context)
 
-        // 1. Быстрый локальный запуск утверждённого макроса (isDraft == false) по voiceTrigger
+        // 3. Быстрый локальный запуск утверждённого макроса (isDraft == false) по voiceTrigger
         val matchedMacro = matchApprovedMacroLocal(MacroExplorerStore.macros.value, cleaned)
         if (matchedMacro != null) {
             if (clearFieldAfterDirectSend) {
                 currentOnUserMessageChange(TextFieldValue(""))
             }
             lastLocalCommandText = cleaned
+            localAssistantReply = null
+            localAssistantHint = null
             requestErrorText = null
             awaitingResponse = false
             pendingVoicePrompt = ""
@@ -311,13 +549,19 @@ fun AvaJarvisHomeView(
             return true
         }
 
-        // 2. Простая локальная команда «открой <название приложения>» через MacroExplorerStore.apps (0 токенов)
+        // 4. Простая локальная команда «открой <слово>»: сначала точное совпадение в синонимах, затем по названию
         val appQuery = extractOpenAppQuery(cleaned)
         if (appQuery != null) {
-            val matchedApp = matchInstalledAppLocal(MacroExplorerStore.apps.value, appQuery)
-            if (matchedApp != null) {
+            val aliasesMap = MacroExplorerStore.appAliases.value
+            val matchedApp = matchInstalledAppLocal(MacroExplorerStore.apps.value, aliasesMap, appQuery)
+            val targetPackage = matchedApp?.packageName
+                ?: MacroExplorerStore.findPackageByExactAlias(appQuery)
+            if (!targetPackage.isNullOrBlank()) {
+                val displayName = matchedApp?.appName ?: appQuery.replaceFirstChar {
+                    it.titlecase(Locale("ru", "RU"))
+                }
                 val launchIntent = runCatching {
-                    context.packageManager.getLaunchIntentForPackage(matchedApp.packageName)
+                    context.packageManager.getLaunchIntentForPackage(targetPackage)
                 }.getOrNull()
                 if (launchIntent != null) {
                     val launched = runCatching {
@@ -330,15 +574,18 @@ fun AvaJarvisHomeView(
                         }
                         lastExecutedMacro = null
                         lastLocalCommandText = cleaned
-                        lastScenarioText = "Открыл «${matchedApp.appName}» (локально, 0 токенов)"
+                        localAssistantReply = null
+                        localAssistantHint = null
+                        lastScenarioText = "Открыл «$displayName» (локально, 0 токенов)"
                         lastScenarioDismissed = false
                         macroStatusText = lastScenarioText
+                        recordDashboardEvent("Макрос", "Открыл «$displayName»")
                         requestErrorText = null
                         awaitingResponse = false
                         pendingVoicePrompt = ""
                         Toast.makeText(
                             context,
-                            "Открываю ${matchedApp.appName}…",
+                            "Открываю $displayName…",
                             Toast.LENGTH_SHORT
                         ).show()
                         return true
@@ -358,7 +605,7 @@ fun AvaJarvisHomeView(
         if (prompt.isEmpty()) return
 
         scope.launch {
-            // Сначала проверяем локальный роутер (0 токенов, без мигания индикатора загрузки)
+            // Сначала проверяем локальный роутер (время/дата/погода/макросы/приложения)
             if (!skipLocalRouter && tryHandleLocalCommand(prompt, clearFieldAfterDirectSend)) {
                 return@launch
             }
@@ -367,22 +614,56 @@ fun AvaJarvisHomeView(
             sentAssistantCount = assistantSnapshot.size
             sentAssistantRaw = assistantSnapshot.lastOrNull()?.content.orEmpty()
             hadStartedLoading = false
+            localAssistantReply = null
+            localAssistantHint = null
+            isCheckingWeather = false
+            isSearchingWeb = false
             requestErrorText = null
             pendingVoicePrompt = prompt
             awaitingResponse = true
+            isStandbyMode = false
+            recordDashboardEvent("Запрос", prompt)
+            streamingSpeechActive = !currentIsAutopilotMode
+            streamedSentenceCount = 0
+            hasQueuedFirstSentence = false
             activeRequestToken += 1
             val token = activeRequestToken
+
+            // Если вопрос требует актуальных данных из сети — делаем лёгкий поиск (до 5 сек) даже в быстром режиме
+            var promptToSend = prompt
+            if (!currentIsAutopilotMode && needsQuickWebSearch(prompt)) {
+                if (clearFieldAfterDirectSend) {
+                    currentOnUserMessageChange(TextFieldValue(""))
+                }
+                isSearchingWeb = true
+                val snippets = try {
+                    fetchQuickWebSearchSnippets(prompt)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (activeRequestToken != token || !awaitingResponse) {
+                    isSearchingWeb = false
+                    return@launch
+                }
+                isSearchingWeb = false
+                if (snippets.isNotEmpty()) {
+                    promptToSend = buildWebAugmentedPrompt(prompt, snippets)
+                }
+            }
 
             val directSend = currentOnSendTextMessage
             if (directSend != null) {
                 try {
-                    directSend(prompt, PromptFunctionType.CHAT)
+                    directSend(promptToSend, PromptFunctionType.CHAT)
                     if (clearFieldAfterDirectSend) {
                         currentOnUserMessageChange(TextFieldValue(""))
                     }
                 } catch (e: Exception) {
                     if (activeRequestToken == token) {
                         awaitingResponse = false
+                        isSearchingWeb = false
                         requestErrorText = e.message?.takeIf { it.isNotBlank() }
                             ?: "Не удалось отправить запрос в API. Попробуйте ещё раз."
                     }
@@ -391,10 +672,10 @@ fun AvaJarvisHomeView(
             }
 
             // Сначала обновляем userMessage State и дожидаемся применения перед вызовом onSendMessage
-            currentOnUserMessageChange(TextFieldValue(prompt))
+            currentOnUserMessageChange(TextFieldValue(promptToSend))
             val stateUpdated = withTimeoutOrNull(1200L) {
                 snapshotFlow { currentUserMessage.text.trim() }
-                    .first { it == prompt }
+                    .first { it == promptToSend }
             } != null
             if (!stateUpdated) {
                 withFrameNanos { }
@@ -403,6 +684,7 @@ fun AvaJarvisHomeView(
             if (finalText.isEmpty() && !stateUpdated) {
                 if (activeRequestToken == token) {
                     awaitingResponse = false
+                    isSearchingWeb = false
                     requestErrorText = "Не удалось передать текст запроса в чат. Повторите попытку."
                 }
                 return@launch
@@ -412,6 +694,7 @@ fun AvaJarvisHomeView(
             } catch (e: Exception) {
                 if (activeRequestToken == token) {
                     awaitingResponse = false
+                    isSearchingWeb = false
                     requestErrorText = e.message?.takeIf { it.isNotBlank() }
                         ?: "Ошибка отправки запроса в API."
                 }
@@ -422,6 +705,10 @@ fun AvaJarvisHomeView(
     LaunchedEffect(Unit) {
         AvaFastChatPrefs.ensureLoaded(context)
         MacroExplorerStore.ensureLoaded(context)
+        while (true) {
+            dashboardTelemetry = readAvaDashboardTelemetry(context)
+            delay(30_000L)
+        }
     }
 
     val speechRecognizer = remember {
@@ -454,6 +741,7 @@ fun AvaJarvisHomeView(
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 500L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 400L)
         }
+        isStandbyMode = false
         requestErrorText = null
         liveTranscript = ""
         isVoiceListening = true
@@ -518,6 +806,9 @@ fun AvaJarvisHomeView(
                     .orEmpty()
                 if (partial.isNotEmpty()) {
                     liveTranscript = partial
+                    if (currentIsSpeaking && isAvaStopPhrase(partial)) {
+                        triggerStandbyFromStopPhrase(partial)
+                    }
                 }
             }
             override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -575,10 +866,41 @@ fun AvaJarvisHomeView(
 
     LaunchedEffect(errorMessage) {
         val err = errorMessage?.trim().orEmpty()
+        if (err.isNotEmpty() && isFalseAccessibilityErrorText(err, context)) {
+            return@LaunchedEffect
+        }
         if (err.isNotEmpty() && (awaitingResponse || isLoading || hadStartedLoading || pendingVoicePrompt.isNotBlank())) {
             requestErrorText = err
             awaitingResponse = false
+            isSearchingWeb = false
             pendingVoicePrompt = ""
+            streamingSpeechActive = false
+            streamedSentenceCount = 0
+            hasQueuedFirstSentence = false
+        }
+    }
+
+    // Потоковое озвучивание по мере прихода первых законченных предложений (., !, ?)
+    LaunchedEffect(lastAssistantRaw, isLoading, streamingSpeechActive, hasNewAssistantReply) {
+        if (!streamingSpeechActive || !hasNewAssistantReply || lastAssistantRaw.isBlank()) {
+            return@LaunchedEffect
+        }
+        val enqueueSpeech = currentOnEnqueueSpeech ?: return@LaunchedEffect
+        val cleaned = sanitizeAvaTextForTts(lastAssistantRaw)
+        if (cleaned.isBlank()) return@LaunchedEffect
+
+        val sentences = extractSentencesForTts(cleaned, flushTail = !isLoading)
+        while (streamedSentenceCount < sentences.size) {
+            val nextSentence = sentences[streamedSentenceCount].trim()
+            streamedSentenceCount += 1
+            if (nextSentence.isNotBlank()) {
+                val interrupt = !hasQueuedFirstSentence
+                hasQueuedFirstSentence = true
+                enqueueSpeech(nextSentence, interrupt)
+            }
+        }
+        if (!isLoading) {
+            streamingSpeechActive = false
         }
     }
 
@@ -597,6 +919,11 @@ fun AvaJarvisHomeView(
                 awaitingResponse = false
                 pendingVoicePrompt = ""
                 requestErrorText = null
+                if (lastAssistantRaw != lastLoggedAssistantRaw) {
+                    lastLoggedAssistantRaw = lastAssistantRaw
+                    val shortReply = sanitizeAvaTextForTts(lastAssistantRaw).ifBlank { lastAssistantRaw }
+                    recordDashboardEvent("Ответ", shortReply)
+                }
             } else {
                 // Короткая пауза на случай, если последнее сообщение допишется на следующем кадре
                 delay(250L)
@@ -624,19 +951,30 @@ fun AvaJarvisHomeView(
         }
     }
 
-    LaunchedEffect(activeRequestToken, awaitingResponse, isLoading) {
-        if (activeRequestToken > 0 && awaitingResponse && !isLoading && !hadStartedLoading) {
-            delay(30_000L)
-            if (awaitingResponse && !currentIsLoading && !hadStartedLoading) {
+    LaunchedEffect(activeRequestToken, awaitingResponse, isSearchingWeb, isStreamingAssistantReply, isAutopilotMode) {
+        if (activeRequestToken > 0 && awaitingResponse && !isSearchingWeb && !isStreamingAssistantReply) {
+            val timeoutMs = if (isAutopilotMode) 30_000L else 12_000L
+            val timeoutSec = (timeoutMs / 1000L).toInt()
+            delay(timeoutMs)
+            if (awaitingResponse) {
                 val latestAssistant = currentChatHistory.filter { it.sender != "user" }
                 val latestRaw = latestAssistant.lastOrNull()?.content.orEmpty()
                 val gotNewReply =
                     latestAssistant.size > sentAssistantCount ||
                         (latestAssistant.isNotEmpty() && latestRaw != sentAssistantRaw)
-                awaitingResponse = false
                 if (!gotNewReply || latestRaw.isBlank()) {
-                    requestErrorText = currentErrorMessage?.trim()?.takeIf { it.isNotEmpty() }
-                        ?: "Сервер не ответил за 30с. Проверьте сеть, ключ и адрес прокси в настройках."
+                    awaitingResponse = false
+                    pendingVoicePrompt = ""
+                    hadStartedLoading = false
+                    if (!currentIsAutopilotMode && currentIsLoading) {
+                        runCatching { currentOnCancelMessage() }
+                    }
+                    val rawErr = currentErrorMessage?.trim().orEmpty()
+                    requestErrorText = if (rawErr.isNotEmpty() && !isFalseAccessibilityErrorText(rawErr, context)) {
+                        rawErr
+                    } else {
+                        "Сервер не ответил за ${timeoutSec} сек. Проверьте интернет, ключ API или адрес прокси — и попробуйте ещё раз."
+                    }
                 }
             }
         }
@@ -648,6 +986,7 @@ fun AvaJarvisHomeView(
         } else if (wasSpeaking) {
             wasSpeaking = false
             if (continueConversationEnabled &&
+                !AvaFastChatPrefs.isInQuietHoursNow(context) &&
                 !isLoading &&
                 !awaitingResponse &&
                 !isVoiceListening &&
@@ -660,6 +999,7 @@ fun AvaJarvisHomeView(
             ) {
                 delay(450L)
                 if (currentContinueConversation &&
+                    !AvaFastChatPrefs.isInQuietHoursNow(context) &&
                     !currentIsSpeaking &&
                     !currentIsLoading &&
                     !awaitingResponse &&
@@ -701,6 +1041,9 @@ fun AvaJarvisHomeView(
             autopilotState.isRunning || isMacroRunning -> stringResource(R.string.ava_mode_autopilot)
             autopilotState.isRecordingMacro -> "Запись"
             isVoiceListening -> "Слушаю..."
+            isCheckingWeather -> "Погода…"
+            isSearchingWeb -> "Ищу в сети..."
+            isStandbyMode -> "STANDBY"
             activeErrorText != null -> "Ошибка"
             isModelThinking -> "Думаю…$timerSuffix"
             isWaitingForFirstToken -> "Думаю…$timerSuffix"
@@ -712,12 +1055,16 @@ fun AvaJarvisHomeView(
         }
 
     val isActive =
-        isVoiceListening ||
-            isSpeaking ||
-            isWaitingOrGenerating ||
-            isMacroRunning ||
-            autopilotState.isRunning ||
-            autopilotState.isRecordingMacro
+        !isStandbyMode && (
+            isVoiceListening ||
+                isCheckingWeather ||
+                isSearchingWeb ||
+                isSpeaking ||
+                isWaitingOrGenerating ||
+                isMacroRunning ||
+                autopilotState.isRunning ||
+                autopilotState.isRecordingMacro
+            )
 
     // Ключом является сам текст последнего ответа — карточка перерисовывается на каждом чанке стрима
     val lastAssistantText =
@@ -736,12 +1083,15 @@ fun AvaJarvisHomeView(
             isMacroRunning -> "Макрос • выполнение"
             autopilotState.isRunning -> "Автопилот • шаг ${autopilotState.currentStepIndex}"
             isVoiceListening -> "Слушаю русскую речь..."
+            isCheckingWeather -> "Получаю прогноз погоды…"
+            isSearchingWeb -> "Поиск в интернете…$timerSuffix"
             autopilotState.isRecordingMacro -> "Запоминаю алгоритм..."
             activeErrorText != null -> "Ошибка запроса"
             isModelThinking -> "Размышляю…$timerSuffix"
             isWaitingForFirstToken -> "Думаю…$timerSuffix"
             isStreamingAssistantReply && isFastResponseEnabled -> "Отвечаю…$timerSuffix"
             isStreamingAssistantReply -> "AVA отвечает…$timerSuffix"
+            localAssistantReply != null && !localAssistantHint.isNullOrBlank() -> localAssistantHint!!
             isSpeaking -> "AVA отвечает..."
             isAutopilotMode -> "Режим Автопилота"
             isFastResponseEnabled -> "В сети • Быстрый режим"
@@ -754,12 +1104,17 @@ fun AvaJarvisHomeView(
             isVoiceListening -> "Говорите..."
             isMacroRunning -> macroStatusText.ifBlank { "Выполняю макрос..." }
             autopilotState.isRunning || autopilotState.isRecordingMacro ->
-                autopilotState.statusText.ifBlank { "Выполняю..." }
+                effectiveAutopilotStatusText.ifBlank { "Выполняю..." }
             activeErrorText != null -> activeErrorText
+            isCheckingWeather -> localAssistantReply ?: "Проверяю погоду…"
+            isSearchingWeb && pendingVoicePrompt.isNotBlank() ->
+                "«$pendingVoicePrompt»\nИщу в сети…"
+            isSearchingWeb -> "Ищу в сети…"
             isWaitingForFirstToken && pendingVoicePrompt.isNotBlank() ->
                 "«$pendingVoicePrompt»\nФормирую ответ…"
             isWaitingForFirstToken -> "Формирую ответ…"
             isModelThinking && lastAssistantText.isBlank() -> "Подбираю ответ…"
+            !localAssistantReply.isNullOrBlank() -> localAssistantReply!!
             lastAssistantText.isNotBlank() -> lastAssistantText
             else -> "Чем я могу помочь?"
         }
@@ -823,8 +1178,27 @@ fun AvaJarvisHomeView(
                 onPipClick = onPipClick ?: onVoiceButtonClick
             )
 
-            // Свободная центральная зона для контакта «глаза в глаза»
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Компактная шапка живого дашборда: приветствие + телеметрия Android и кэшированная погода
+            AvaDashboardTelemetryHeader(
+                greeting = dashboardTelemetry.greeting,
+                batteryPercent = dashboardTelemetry.batteryPercent,
+                isCharging = dashboardTelemetry.isCharging,
+                networkType = dashboardTelemetry.networkType,
+                freeStorage = dashboardTelemetry.freeStorage,
+                ramPercent = dashboardTelemetry.ramPercent,
+                cachedWeather = dashboardTelemetry.cachedWeather
+            )
+
+            // Свободная центральная зона для сферы AVA
             Spacer(modifier = Modifier.weight(1f))
+
+            // Компактный мини-лог последних 3 событий под сферой
+            AvaMiniEventLogCard(
+                events = recentEvents,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            )
 
             // Карточка обучения при сбое или остановке голосового макроса (Этап 4)
             AnimatedVisibility(visible = macroFailurePair != null) {
@@ -908,7 +1282,7 @@ fun AvaJarvisHomeView(
 
             // Компактная карточка статуса последнего сценария (в стиле Jarvis)
             val hasLastScenario =
-                autopilotState.lastStoppedContext.isNotBlank() ||
+                effectiveAutopilotStoppedContext.isNotBlank() ||
                     (lastScenarioText.isNotBlank() && !lastScenarioDismissed)
             AnimatedVisibility(
                 visible = hasLastScenario &&
@@ -937,7 +1311,7 @@ fun AvaJarvisHomeView(
                             )
                             Text(
                                 text = lastScenarioText.ifBlank {
-                                    autopilotState.statusText.ifBlank { autopilotState.lastStoppedContext }
+                                    effectiveAutopilotStatusText.ifBlank { effectiveAutopilotStoppedContext }
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color(0xFFE2E8F0),
@@ -959,8 +1333,8 @@ fun AvaJarvisHomeView(
                                         runVoiceMacro(macro)
                                     } else {
                                         val repeatText = lastLocalCommandText
-                                            .ifBlank { autopilotState.lastStoppedContext }
-                                            .ifBlank { autopilotState.statusText }
+                                            .ifBlank { effectiveAutopilotStoppedContext }
+                                            .ifBlank { effectiveAutopilotStatusText }
                                         if (repeatText.isNotBlank()) {
                                             submitPromptToChat(repeatText)
                                         }
@@ -986,9 +1360,9 @@ fun AvaJarvisHomeView(
                                         macroFailurePair = macro.title to MacroExecutionResult(
                                             succeeded = false,
                                             message = lastScenarioText.ifBlank {
-                                                autopilotState.statusText.ifBlank { "Поправка к последнему сценарию" }
+                                                effectiveAutopilotStatusText.ifBlank { "Поправка к последнему сценарию" }
                                             },
-                                            failedStepDescription = autopilotState.lastStoppedContext.ifBlank { null },
+                                            failedStepDescription = effectiveAutopilotStoppedContext.ifBlank { null },
                                             targetPackage = macro.targetPackage
                                         )
                                     } else {
@@ -1030,6 +1404,14 @@ fun AvaJarvisHomeView(
                 message = cardMessage,
                 isBusy = isWaitingForFirstToken || isStreamingAssistantReply || isModelThinking,
                 isRunningAutopilot = autopilotState.isRunning || isMacroRunning,
+                failedMacroResult = lastFailedMacroResult,
+                onFixStepClick = if (lastFailedMacroId != null && lastFailedMacroResult != null) {
+                    {
+                        editMacroTarget = lastFailedMacroId!! to lastFailedMacroResult?.failedStepIndex
+                    }
+                } else {
+                    null
+                },
                 onStopClick = {
                     if (isMacroRunning) {
                         activeMacroRunner?.cancel()
@@ -1107,6 +1489,12 @@ fun AvaJarvisHomeView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
             ) {
                 AvaQuickActionPill(
+                    icon = Icons.Rounded.AutoAwesome,
+                    label = "Навыки",
+                    selected = showSkillsDialog,
+                    onClick = { showSkillsDialog = true }
+                )
+                AvaQuickActionPill(
                     icon = Icons.Outlined.DesktopWindows,
                     label = if (isAutopilotMode) "Автопилот ✓" else "Экран",
                     selected = isAutopilotMode,
@@ -1137,6 +1525,37 @@ fun AvaJarvisHomeView(
                     label = "Файл",
                     selected = attachedFiles.isNotEmpty(),
                     onClick = { filePickerLauncher.launch(supportedMimeTypes) }
+                )
+            }
+
+            if (showSkillsDialog) {
+                val approvedMacros = remember(macroList) {
+                    macroList.filterNot { it.isDraft }
+                }
+                AvaSkillsGridDialog(
+                    approvedMacros = approvedMacros,
+                    onDismiss = { showSkillsDialog = false },
+                    onRunCommand = { cmd ->
+                        showSkillsDialog = false
+                        if (cmd.endsWith("...")) {
+                            isTextInputVisible = true
+                            currentOnUserMessageChange(TextFieldValue(cmd.removeSuffix("...") + " "))
+                        } else {
+                            submitPromptToChat(cmd)
+                        }
+                    },
+                    onRunMacro = { macro ->
+                        showSkillsDialog = false
+                        runVoiceMacro(macro)
+                    }
+                )
+            }
+
+            editMacroTarget?.let { (macroId, failedStepIdx) ->
+                MacroExplorerDialog(
+                    onDismiss = { editMacroTarget = null },
+                    initialMacroIdToEdit = macroId,
+                    initialFailedStepIndex = failedStepIdx
                 )
             }
 
@@ -1186,7 +1605,7 @@ fun AvaJarvisHomeView(
             AvaBottomGlassDock(
                 isListening = isActive,
                 isKeyboardOpen = isTextInputVisible,
-                isLoading = isLoading || autopilotState.isRunning || isMacroRunning,
+                isLoading = isLoading || isSearchingWeb || autopilotState.isRunning || isMacroRunning,
                 attachedCount = attachedFiles.size,
                 onAttachClick = { filePickerLauncher.launch(supportedMimeTypes) },
                 onMicClick = {
@@ -1197,12 +1616,19 @@ fun AvaJarvisHomeView(
                         AvaAutopilotStateHolder.requestStop()
                     } else if (autopilotState.isRunning) {
                         AvaAutopilotStateHolder.requestStop()
-                    } else if (isLoading) {
+                    } else if (isLoading || isSearchingWeb) {
+                        activeRequestToken += 1
+                        isSearchingWeb = false
                         awaitingResponse = false
                         hadStartedLoading = false
                         pendingVoicePrompt = ""
                         requestErrorText = null
-                        onCancelMessage()
+                        streamingSpeechActive = false
+                        streamedSentenceCount = 0
+                        hasQueuedFirstSentence = false
+                        if (isLoading) {
+                            onCancelMessage()
+                        }
                     } else if (isVoiceListening) {
                         speechRecognizer?.stopListening()
                         isVoiceListening = false
@@ -1322,6 +1748,8 @@ private fun AvaGlassDialogCard(
     message: String,
     isBusy: Boolean = false,
     isRunningAutopilot: Boolean,
+    failedMacroResult: MacroExecutionResult? = null,
+    onFixStepClick: (() -> Unit)? = null,
     onStopClick: () -> Unit
 ) {
     val borderBrush =
@@ -1339,57 +1767,94 @@ private fun AvaGlassDialogCard(
         color = AvaGlassFill,
         border = BorderStroke(1.dp, borderBrush)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    if (isBusy) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(AvaCyanGlow)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isBusy) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(AvaCyanGlow)
+                            )
+                        }
+                        Text(
+                            text = hint,
+                            color = if (isBusy) AvaCyanGlow else Color.White.copy(alpha = 0.6f),
+                            fontSize = 11.sp,
+                            fontWeight = if (isBusy) FontWeight.Medium else FontWeight.Normal
                         )
                     }
                     Text(
-                        text = hint,
-                        color = if (isBusy) AvaCyanGlow else Color.White.copy(alpha = 0.6f),
-                        fontSize = 11.sp,
-                        fontWeight = if (isBusy) FontWeight.Medium else FontWeight.Normal
+                        text = message,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Text(
-                    text = message,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis
-                )
+                if (isRunningAutopilot) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = AvaStopRed,
+                        modifier = Modifier.clickable(onClick = onStopClick)
+                    ) {
+                        Text(
+                            text = "Стоп",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
-            if (isRunningAutopilot) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = AvaStopRed,
-                    modifier = Modifier.clickable(onClick = onStopClick)
+            if (failedMacroResult != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    Text(
-                        text = "Стоп",
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    failedMacroResult.stepOutcomes.forEach { outcome: MacroStepOutcome ->
+                        val mark = if (outcome.succeeded) "✅" else "❌"
+                        val textColor = if (outcome.succeeded) Color(0xFF94A3B8) else Color(0xFFFCA5A5)
+                        Text(
+                            text = "$mark Шаг ${outcome.stepIndex}: ${outcome.description}",
+                            color = textColor,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (onFixStepClick != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = AvaGoldGlow.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, AvaGoldGlow.copy(alpha = 0.75f)),
+                            modifier = Modifier.clickable(onClick = onFixStepClick)
+                        ) {
+                            Text(
+                                text = "Исправить шаг",
+                                color = AvaGoldGlow,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2126,12 +2591,22 @@ private fun extractOpenAppQuery(rawText: String): String? {
 
 private fun matchInstalledAppLocal(
     apps: List<ScannedAppRecord>,
+    aliases: Map<String, List<String>>,
     query: String
 ): ScannedAppRecord? {
     val q = normalizeLocalCommand(query)
     if (q.length < 2) return null
     val active = apps.filterNot { it.isExcluded || it.packageName.isBlank() }
     if (active.isEmpty()) return null
+
+    // 0. Сначала точное совпадение в синонимах (например, «телега» -> org.telegram.messenger)
+    val aliasPackage = aliases.entries.firstOrNull { (pkg, words) ->
+        active.any { it.packageName == pkg } &&
+            words.any { normalizeLocalCommand(it) == q }
+    }?.key
+    if (aliasPackage != null) {
+        active.firstOrNull { it.packageName == aliasPackage }?.let { return it }
+    }
 
     // 1. Точное совпадение названия приложения
     active.firstOrNull { normalizeLocalCommand(it.appName) == q }?.let { return it }
@@ -2159,4 +2634,967 @@ private fun matchInstalledAppLocal(
         ?.let { return it }
     return null
 }
+
+private data class AvaWeatherCityQuery(
+    val apiCity: String,
+    val displayName: String,
+    val prepositional: String
+)
+
+private val AVA_KNOWN_CITIES = listOf(
+    Triple("москв", "Moscow", "Москве"),
+    Triple("санкт петербург", "Saint Petersburg", "Санкт-Петербурге"),
+    Triple("петербург", "Saint Petersburg", "Санкт-Петербурге"),
+    Triple("питер", "Saint Petersburg", "Санкт-Петербурге"),
+    Triple("спб", "Saint Petersburg", "Санкт-Петербурге"),
+    Triple("казан", "Kazan", "Казани"),
+    Triple("новосибирск", "Novosibirsk", "Новосибирске"),
+    Triple("екатеринбург", "Yekaterinburg", "Екатеринбурге"),
+    Triple("нижн новгород", "Nizhny Novgorod", "Нижнем Новгороде"),
+    Triple("нижнем новгород", "Nizhny Novgorod", "Нижнем Новгороде"),
+    Triple("краснодар", "Krasnodar", "Краснодаре"),
+    Triple("сочи", "Sochi", "Сочи"),
+    Triple("самар", "Samara", "Самаре"),
+    Triple("ростов", "Rostov-on-Don", "Ростове"),
+    Triple("уф", "Ufa", "Уфе"),
+    Triple("красноярск", "Krasnoyarsk", "Красноярске"),
+    Triple("воронеж", "Voronezh", "Воронеже"),
+    Triple("перм", "Perm", "Перми"),
+    Triple("волгоград", "Volgograd", "Волгограде"),
+    Triple("челябинск", "Chelyabinsk", "Челябинске"),
+    Triple("омск", "Omsk", "Омске"),
+    Triple("владивосток", "Vladivostok", "Владивостоке"),
+    Triple("калининград", "Kaliningrad", "Калининграде"),
+    Triple("минск", "Minsk", "Минске"),
+    Triple("алмат", "Almaty", "Алматы"),
+    Triple("астан", "Astana", "Астане"),
+    Triple("ташкент", "Tashkent", "Ташкенте"),
+    Triple("киев", "Kyiv", "Киеве"),
+    Triple("дуба", "Dubai", "Дубае"),
+    Triple("стамбул", "Istanbul", "Стамбуле"),
+    Triple("лондон", "London", "Лондоне")
+)
+
+private val AVA_TIME_DATE_NOISE_REGEX = Regex(
+    "(?:код|напиши|создай|переведи|функци|алгоритм|почему|сколько\\s+времени\\s+(?:ехать|лететь|идти|займ|нужно|будет|до))"
+)
+
+private fun buildLocalDateTimeReply(rawText: String): String? {
+    val normalized = normalizeLocalCommand(rawText)
+    if (normalized.isEmpty() || normalized.split(" ").size > 8) return null
+    if (rawText.contains(",") || rawText.contains(";")) return null
+    if (AVA_TIME_DATE_NOISE_REGEX.containsMatchIn(normalized)) return null
+
+    val ruLocale = Locale("ru", "RU")
+    val now = Date()
+
+    val asksTime =
+        normalized == "время" ||
+            normalized.contains("сколько времени") ||
+            normalized.contains("который час") ||
+            normalized.contains("текущее время") ||
+            normalized.contains("подскажи время") ||
+            normalized.contains("скажи время") ||
+            normalized.contains("какое время") ||
+            normalized.endsWith(" время")
+
+    val asksWeekday =
+        normalized.contains("день недели") ||
+            normalized.contains("какой сегодня день")
+
+    val asksDate =
+        normalized.contains("какое число") ||
+            normalized.contains("какое сегодня число") ||
+            normalized.contains("какая дата") ||
+            normalized.contains("какая сегодня дата") ||
+            normalized.contains("сегодняшняя дата") ||
+            normalized == "дата" ||
+            normalized == "число"
+
+    return when {
+        asksTime && (asksDate || asksWeekday) -> {
+            val timeStr = SimpleDateFormat("HH:mm", ruLocale).format(now)
+            val dateStr = SimpleDateFormat("d MMMM, EEEE", ruLocale).format(now)
+            "Сейчас $timeStr, сегодня $dateStr."
+        }
+        asksTime -> {
+            val timeStr = SimpleDateFormat("HH:mm", ruLocale).format(now)
+            "Сейчас $timeStr."
+        }
+        asksDate -> {
+            val dateStr = SimpleDateFormat("d MMMM yyyy 'года', EEEE", ruLocale).format(now)
+            "Сегодня $dateStr."
+        }
+        asksWeekday -> {
+            val dayStr = SimpleDateFormat("EEEE, d MMMM", ruLocale).format(now)
+            "Сегодня $dayStr."
+        }
+        else -> null
+    }
+}
+
+private val AVA_WEATHER_TRIGGER_REGEX = Regex(
+    "(?:погод[ауеы]?|погодк[ауе]|сколько\\s+градусов|какая\\s+температура|температура\\s+на\\s+улице)"
+)
+private val AVA_WEATHER_CITY_IN_REGEX = Regex(
+    "\\b(?:в|во|для)\\s+([а-яёa-z\\-]+(?:\\s+[а-яёa-z\\-]+)?)",
+    RegexOption.IGNORE_CASE
+)
+private val AVA_WEATHER_NOISE_REGEX = Regex(
+    "(?:код|напиши|создай|переведи|функци|приложени|макрос)"
+)
+
+private fun extractWeatherCityQuery(
+    rawText: String,
+    defaultCity: String = AvaFastChatPrefs.DEFAULT_WEATHER_CITY
+): AvaWeatherCityQuery? {
+    val normalized = normalizeLocalCommand(rawText)
+    if (normalized.isEmpty() || normalized.split(" ").size > 8) return null
+    if (rawText.contains(",") || rawText.contains(";")) return null
+    if (AVA_WEATHER_NOISE_REGEX.containsMatchIn(normalized)) return null
+    if (!AVA_WEATHER_TRIGGER_REGEX.containsMatchIn(normalized)) return null
+
+    val inMatch = AVA_WEATHER_CITY_IN_REGEX.find(normalized)
+    if (inMatch != null) {
+        val candidate = inMatch.groupValues[1]
+            .replace(Regex("\\s+(?:сейчас|сегодня|на\\s+улице|пожалуйста)$"), "")
+            .trim()
+        if (candidate.isNotEmpty() && candidate != "городе" && candidate != "этом городе" && candidate != "улице") {
+            AVA_KNOWN_CITIES.firstOrNull { (stem, _, _) ->
+                candidate.startsWith(stem)
+            }?.let { (_, apiCity, prepositional) ->
+                return AvaWeatherCityQuery(
+                    apiCity = apiCity,
+                    displayName = prepositional,
+                    prepositional = prepositional
+                )
+            }
+            val pretty = candidate.replaceFirstChar { it.titlecase(Locale("ru", "RU")) }
+            return AvaWeatherCityQuery(
+                apiCity = pretty,
+                displayName = pretty,
+                prepositional = pretty
+            )
+        }
+    }
+
+    val cleanDefault = defaultCity.trim().ifBlank { AvaFastChatPrefs.DEFAULT_WEATHER_CITY }
+    val normalizedDefault = cleanDefault.lowercase(Locale("ru", "RU"))
+    AVA_KNOWN_CITIES.firstOrNull { (stem, apiCity, _) ->
+        normalizedDefault.startsWith(stem) || apiCity.equals(cleanDefault, ignoreCase = true)
+    }?.let { (_, apiCity, prepositional) ->
+        return AvaWeatherCityQuery(
+            apiCity = apiCity,
+            displayName = prepositional,
+            prepositional = prepositional
+        )
+    }
+
+    val prettyDefault = cleanDefault.replaceFirstChar { it.titlecase(Locale("ru", "RU")) }
+    return AvaWeatherCityQuery(
+        apiCity = prettyDefault,
+        displayName = prettyDefault,
+        prepositional = prettyDefault
+    )
+}
+
+private suspend fun fetchQuickWeatherReply(
+    context: Context,
+    query: AvaWeatherCityQuery
+): String =
+    withContext(Dispatchers.IO) {
+        val result = withTimeoutOrNull(4500L) {
+            runCatching {
+                val encodedCity = URLEncoder.encode(query.apiCity, "UTF-8")
+                val url = URL("https://wttr.in/$encodedCity?format=j1&lang=ru")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "AVA-Android/1.0")
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        return@runCatching null
+                    }
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(body)
+                    val current = json.optJSONArray("current_condition")?.optJSONObject(0)
+                        ?: return@runCatching null
+                    val tempRaw = current.optString("temp_C", "").trim()
+                    val tempInt = tempRaw.toIntOrNull()
+                    val tempFormatted = when {
+                        tempInt != null && tempInt > 0 -> "+$tempInt°"
+                        tempInt != null -> "$tempInt°"
+                        tempRaw.isNotEmpty() -> "$tempRaw°"
+                        else -> return@runCatching null
+                    }
+                    val desc = current.optJSONArray("lang_ru")?.optJSONObject(0)?.optString("value")
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: current.optJSONArray("weatherDesc")?.optJSONObject(0)?.optString("value")
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                    val windKmph = current.optString("windspeedKmph", "").toDoubleOrNull()
+                    val windMs = windKmph?.let { (it / 3.6).roundToInt() }
+
+                    val shortCached = if (!desc.isNullOrBlank()) {
+                        "$tempFormatted ${desc.lowercase(Locale("ru", "RU")).take(16)}"
+                    } else {
+                        tempFormatted
+                    }
+                    saveAvaCachedWeather(context, shortCached)
+
+                    buildString {
+                        append("В ").append(query.prepositional).append(" сейчас ").append(tempFormatted)
+                        if (!desc.isNullOrBlank()) {
+                            append(", ").append(desc.lowercase(Locale("ru", "RU")))
+                        }
+                        if (windMs != null && windMs > 0) {
+                            append(", ветер ").append(windMs).append(" м/с")
+                        }
+                        append(".")
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+        result ?: "Не удалось быстро получить погоду за 4 секунды. Проверьте интернет и попробуйте снова."
+    }
+
+private const val AVA_DASHBOARD_PREFS = "ava_dashboard_cache"
+private const val AVA_KEY_CACHED_WEATHER = "cached_weather_short"
+
+private val AVA_STOP_PHRASES = setOf("помолчи", "стоп", "тихо", "хватит")
+
+private fun isAvaStopPhrase(rawText: String): Boolean {
+    val normalized = normalizeLocalCommand(rawText)
+        .removePrefix("ава ")
+        .removePrefix("ava ")
+        .trim()
+    if (normalized.isEmpty()) return false
+    return normalized in AVA_STOP_PHRASES
+}
+
+private data class AvaDashboardEvent(
+    val time: String,
+    val kind: String,
+    val detail: String
+)
+
+private data class AvaDashboardTelemetry(
+    val greeting: String,
+    val batteryPercent: Int,
+    val isCharging: Boolean,
+    val networkType: String,
+    val freeStorage: String,
+    val ramPercent: Int,
+    val cachedWeather: String
+)
+
+private fun saveAvaCachedWeather(context: Context, shortWeather: String) {
+    runCatching {
+        context.getSharedPreferences(AVA_DASHBOARD_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(AVA_KEY_CACHED_WEATHER, shortWeather.trim())
+            .apply()
+    }
+}
+
+private fun readAvaCachedWeather(context: Context): String {
+    return runCatching {
+        context.getSharedPreferences(AVA_DASHBOARD_PREFS, Context.MODE_PRIVATE)
+            .getString(AVA_KEY_CACHED_WEATHER, "")
+            .orEmpty()
+            .trim()
+    }.getOrDefault("")
+}
+
+private fun buildAvaTimeGreeting(): String {
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    return when (hour) {
+        in 5..11 -> "Доброе утро"
+        in 12..17 -> "Добрый день"
+        in 18..22 -> "Добрый вечер"
+        else -> "Доброй ночи"
+    }
+}
+
+private fun readAvaDashboardTelemetry(context: Context): AvaDashboardTelemetry {
+    var batteryPct = -1
+    var charging = false
+    runCatching {
+        val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        if (batteryIntent != null) {
+            val level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+            if (level >= 0 && scale > 0) {
+                batteryPct = ((level * 100f) / scale).roundToInt().coerceIn(0, 100)
+            }
+            val status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+        }
+    }
+
+    val networkLabel = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val activeNetwork = cm?.activeNetwork
+        val caps = activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        when {
+            caps == null -> "Офлайн"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Моб. сеть"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "Сеть"
+        }
+    }.getOrDefault("Сеть")
+
+    val freeStorageLabel = runCatching {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        val availBytes = stat.availableBytes
+        val availGb = availBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+        if (availGb >= 1.0) {
+            String.format(Locale("ru", "RU"), "%.1f ГБ", availGb)
+        } else {
+            val availMb = (availBytes / (1024L * 1024L)).coerceAtLeast(0L)
+            "$availMb МБ"
+        }
+    }.getOrDefault("—")
+
+    val ramPct = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        if (am != null) {
+            am.getMemoryInfo(info)
+            if (info.totalMem > 0L) {
+                (((info.totalMem - info.availMem).toDouble() / info.totalMem) * 100.0)
+                    .roundToInt()
+                    .coerceIn(0, 100)
+            } else {
+                -1
+            }
+        } else {
+            -1
+        }
+    }.getOrDefault(-1)
+
+    return AvaDashboardTelemetry(
+        greeting = buildAvaTimeGreeting(),
+        batteryPercent = batteryPct,
+        isCharging = charging,
+        networkType = networkLabel,
+        freeStorage = freeStorageLabel,
+        ramPercent = ramPct,
+        cachedWeather = readAvaCachedWeather(context)
+    )
+}
+
+@Composable
+private fun AvaDashboardTelemetryHeader(
+    greeting: String,
+    batteryPercent: Int,
+    isCharging: Boolean,
+    networkType: String,
+    freeStorage: String,
+    ramPercent: Int,
+    cachedWeather: String
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xB80B1222),
+        border = BorderStroke(
+            1.dp,
+            Brush.horizontalGradient(
+                listOf(AvaGoldGlow.copy(alpha = 0.42f), AvaCyanGlow.copy(alpha = 0.42f))
+            )
+        )
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = greeting,
+                color = AvaGoldGlow,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            val batteryText = if (batteryPercent >= 0) {
+                if (isCharging) "⚡$batteryPercent%" else "Заряд $batteryPercent%"
+            } else {
+                "Заряд —"
+            }
+            val ramText = if (ramPercent >= 0) "RAM $ramPercent%" else "RAM —"
+            val weatherText = if (cachedWeather.isNotBlank()) cachedWeather else "Погода —"
+            Text(
+                text = "$batteryText · $networkType · $freeStorage · $ramText · $weatherText",
+                color = Color(0xFFD5E1F5),
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun AvaMiniEventLogCard(
+    events: List<AvaDashboardEvent>,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xAD0B1222),
+        border = BorderStroke(1.dp, AvaCyanGlow.copy(alpha = 0.24f))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (events.isEmpty()) {
+                Text(
+                    text = "Журнал событий · ожидание",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                events.take(3).forEach { event ->
+                    val badgeColor = when (event.kind) {
+                        "Запрос" -> AvaCyanGlow
+                        "Ответ" -> AvaGoldGlow
+                        "Макрос" -> AvaPurpleAccent
+                        else -> Color(0xFF94A3B8)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = event.time,
+                            color = Color(0xFF8EA1BE),
+                            fontSize = 10.sp,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = event.kind,
+                            color = badgeColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = event.detail,
+                            color = Color(0xFFD5E1F5),
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val AVA_WEB_SEARCH_KEYWORDS = listOf(
+    "курс",
+    "доллар",
+    "евро",
+    "новости",
+    "найди",
+    "кто сейчас",
+    "цена",
+    "когда выходит",
+    "сколько стоит"
+)
+
+private val AvaDdgHtmlSnippetRegex = Regex(
+    "<a[^>]*class=\"[^\"]*result__snippet[^\"]*\"[^>]*>([\\s\\S]*?)</a>|<div[^>]*class=\"[^\"]*result__snippet[^\"]*\"[^>]*>([\\s\\S]*?)</div>",
+    RegexOption.IGNORE_CASE
+)
+private val AvaDdgNumericEntityRegex = Regex("&#(\\d+);")
+private val AvaDdgHexEntityRegex = Regex("&#x([0-9a-fA-F]+);")
+
+private fun needsQuickWebSearch(rawText: String): Boolean {
+    val lower = rawText.lowercase(Locale("ru", "RU")).trim()
+    if (lower.isEmpty()) return false
+    return AVA_WEB_SEARCH_KEYWORDS.any { keyword -> lower.contains(keyword) }
+}
+
+private fun decodeBasicHtmlEntities(raw: String): String {
+    if (!raw.contains('&')) return raw
+    var s = raw
+        .replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+    s = AvaDdgNumericEntityRegex.replace(s) { m ->
+        m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: m.value
+    }
+    s = AvaDdgHexEntityRegex.replace(s) { m ->
+        m.groupValues[1].toIntOrNull(16)?.toChar()?.toString() ?: m.value
+    }
+    return s
+}
+
+private fun cleanWebSnippet(raw: String, maxLen: Int = 220): String {
+    val stripped = decodeBasicHtmlEntities(raw)
+        .replace(AvaHtmlTagRegex, " ")
+        .replace(AvaWhitespaceRegex, " ")
+        .trim()
+    return if (stripped.length > maxLen) {
+        stripped.substring(0, maxLen).trimEnd() + "…"
+    } else {
+        stripped
+    }
+}
+
+private fun buildWebAugmentedPrompt(originalPrompt: String, snippets: List<String>): String {
+    return buildString {
+        append("Вопрос пользователя: ").append(originalPrompt).append("\n\n")
+        append("Актуальные сниппеты из поиска в интернете (DuckDuckGo):\n")
+        snippets.take(5).forEachIndexed { index, snippet ->
+            append(index + 1).append(". ").append(snippet).append("\n")
+        }
+        append("\nНа основе этих данных ответь по-русски кратко и живо (строго 1–2 предложения, без списков и ссылок).")
+    }
+}
+
+private suspend fun fetchQuickWebSearchSnippets(query: String): List<String> =
+    withContext(Dispatchers.IO) {
+        val cleanedQuery = query.trim()
+        if (cleanedQuery.isEmpty()) return@withContext emptyList()
+        val deadlineMs = System.currentTimeMillis() + 5000L
+
+        withTimeoutOrNull(5000L) {
+            val collected = LinkedHashSet<String>()
+            val encodedQuery = URLEncoder.encode(cleanedQuery, "UTF-8")
+
+            // 1. DuckDuckGo Instant Answer API (быстрый JSON-ответ, часто срабатывает для курсов/фактов)
+            val instantRemaining = (deadlineMs - System.currentTimeMillis()).toInt().coerceIn(500, 4000)
+            runCatching {
+                val apiUrl = URL("https://api.duckduckgo.com/?q=$encodedQuery&format=json&no_html=1&skip_disambig=1&kl=ru-ru")
+                val conn = (apiUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = instantRemaining
+                    readTimeout = instantRemaining
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "AVA-Android/1.0")
+                }
+                try {
+                    if (conn.responseCode in 200..299) {
+                        val body = conn.inputStream.bufferedReader().use { it.readText() }
+                        val json = JSONObject(body)
+                        val answer = cleanWebSnippet(json.optString("Answer", ""))
+                        if (answer.isNotEmpty()) collected.add(answer)
+
+                        val abstractText = cleanWebSnippet(json.optString("AbstractText", ""))
+                        if (abstractText.isNotEmpty()) collected.add(abstractText)
+
+                        val related = json.optJSONArray("RelatedTopics")
+                        if (related != null) {
+                            for (i in 0 until related.length()) {
+                                if (collected.size >= 5) break
+                                val item = related.optJSONObject(i) ?: continue
+                                val text = cleanWebSnippet(item.optString("Text", ""))
+                                if (text.isNotEmpty()) {
+                                    collected.add(text)
+                                } else {
+                                    val subTopics = item.optJSONArray("Topics")
+                                    if (subTopics != null) {
+                                        for (j in 0 until subTopics.length()) {
+                                            if (collected.size >= 5) break
+                                            val subText = cleanWebSnippet(
+                                                subTopics.optJSONObject(j)?.optString("Text", "").orEmpty()
+                                            )
+                                            if (subText.isNotEmpty()) collected.add(subText)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            }
+
+            // 2. Fallback на HTML-сниппеты DuckDuckGo, если Instant Answer дал меньше 2 результатов
+            val htmlRemaining = (deadlineMs - System.currentTimeMillis()).toInt()
+            if (collected.size < 2 && htmlRemaining >= 600) {
+                val timeoutMs = htmlRemaining.coerceAtMost(4500)
+                runCatching {
+                    val htmlUrl = URL("https://html.duckduckgo.com/html/?q=$encodedQuery&kl=ru-ru")
+                    val conn = (htmlUrl.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = timeoutMs
+                        readTimeout = timeoutMs
+                        instanceFollowRedirects = true
+                        setRequestProperty("Accept", "text/html")
+                        setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.5")
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36")
+                    }
+                    try {
+                        if (conn.responseCode in 200..299) {
+                            val html = conn.inputStream.bufferedReader().use { it.readText() }
+                            for (match in AvaDdgHtmlSnippetRegex.findAll(html)) {
+                                if (collected.size >= 5) break
+                                val rawSnippet = match.groupValues[1].ifBlank { match.groupValues[2] }
+                                val cleaned = cleanWebSnippet(rawSnippet)
+                                if (cleaned.length >= 20) {
+                                    collected.add(cleaned)
+                                }
+                            }
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+            }
+
+            collected.take(5)
+        }.orEmpty()
+    }
+
+private fun isAvaAccessibilityEnabledInSystem(context: Context): Boolean {
+    if (runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)) {
+        return true
+    }
+    if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) {
+        return true
+    }
+    return runCatching {
+        val enabled = Settings.Secure.getInt(
+            context.contentResolver,
+            Settings.Secure.ACCESSIBILITY_ENABLED,
+            0
+        ) == 1
+        if (!enabled) return@runCatching false
+        val services = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        services.contains(context.packageName, ignoreCase = true)
+    }.getOrDefault(false)
+}
+
+private fun isFalseAccessibilityErrorText(text: String, context: Context): Boolean {
+    if (text.isBlank()) return false
+    val lower = text.lowercase(Locale("ru", "RU"))
+    val mentionsAccessibility =
+        lower.contains("специальных возможностей") ||
+            lower.contains("accessibility")
+    if (!mentionsAccessibility) return false
+    val looksLikeError =
+        lower.contains("ошиб") ||
+            lower.contains("не включ") ||
+            lower.contains("не подключ") ||
+            lower.contains("выключ") ||
+            lower.contains("отключ") ||
+            lower.contains("требует") ||
+            lower.contains("не актив")
+    return looksLikeError && isAvaAccessibilityEnabledInSystem(context)
+}
+
+private val AvaTtsMarkdownLinkRegex = Regex("\\[([^\\]]+)]\\((?:https?://|www\\.)[^\\s)]+\\)")
+private val AvaTtsUrlRegex = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+private val AvaTtsWwwRegex = Regex("\\bwww\\.\\S+", RegexOption.IGNORE_CASE)
+private val AvaTtsGismeteoRegex = Regex("(?i)gismeteo(?:\\.ru|\\.com)?")
+private val AvaTtsHeaderHashRegex = Regex("(?m)^\\s*#{1,6}\\s+")
+private val AvaTtsMarkdownCharsRegex = Regex("[*_`~]+")
+private val AvaTtsLineBreaksRegex = Regex("[\\r\\n]+")
+private val AvaTtsMultiSpaceRegex = Regex("[ \\t\\u00A0]{2,}")
+private val AvaTtsSpaceBeforePunctRegex = Regex("\\s+([,.!?;:])")
+
+private fun sanitizeAvaTextForTts(raw: String): String {
+    if (raw.isBlank()) return ""
+    return raw
+        .replace(AvaClosedThinkRegex, " ")
+        .replace(AvaUnclosedThinkRegex, " ")
+        .replace(AvaHtmlTagRegex, " ")
+        .replace(AvaTtsMarkdownLinkRegex, "$1")
+        .replace(AvaTtsUrlRegex, " ")
+        .replace(AvaTtsWwwRegex, " ")
+        .replace(AvaTtsGismeteoRegex, "Гисметео")
+        .replace(AvaTtsHeaderHashRegex, "")
+        .replace(AvaTtsMarkdownCharsRegex, "")
+        .replace(AvaTtsLineBreaksRegex, " ")
+        .replace(AvaTtsMultiSpaceRegex, " ")
+        .replace(AvaTtsSpaceBeforePunctRegex, "$1")
+        .trim()
+}
+
+private fun extractSentencesForTts(
+    cleanedText: String,
+    flushTail: Boolean
+): List<String> {
+    if (cleanedText.isBlank()) return emptyList()
+    val result = mutableListOf<String>()
+    val n = cleanedText.length
+    var start = 0
+    var i = 0
+    while (i < n) {
+        val ch = cleanedText[i]
+        if (ch == '.' || ch == '!' || ch == '?') {
+            var end = i + 1
+            while (end < n && (cleanedText[end] == '.' || cleanedText[end] == '!' || cleanedText[end] == '?')) {
+                end += 1
+            }
+            val prevChar = if (i > 0) cleanedText[i - 1] else '\u0000'
+            val nextChar = if (end < n) cleanedText[end] else '\u0000'
+
+            // Не режем десятичные числа и время (например, 3.5, 12.30) и незавершённые токены
+            val isDecimalDot = ch == '.' && prevChar.isDigit() && (nextChar.isDigit() || (!flushTail && nextChar == '\u0000'))
+            val attachedToWord = nextChar != '\u0000' && !nextChar.isWhitespace() && nextChar != '»' && nextChar != '"' && nextChar != ')'
+            val segmentSoFar = cleanedText.substring(start, end).trim()
+            val lastWord = segmentSoFar.substringAfterLast(' ').trimEnd('.', '!', '?')
+            val isShortAbbrev = ch == '.' && (
+                lastWord.length <= 1 ||
+                    lastWord.equals("ул", ignoreCase = true) ||
+                    lastWord.equals("см", ignoreCase = true) ||
+                    lastWord.equals("пр", ignoreCase = true) ||
+                    lastWord.equals("д", ignoreCase = true) ||
+                    lastWord.equals("т", ignoreCase = true) ||
+                    lastWord.equals("г", ignoreCase = true)
+                )
+
+            if (!isDecimalDot && !attachedToWord && !isShortAbbrev && segmentSoFar.length >= 2) {
+                var sliceEnd = end
+                while (sliceEnd < n && (cleanedText[sliceEnd] == '»' || cleanedText[sliceEnd] == '"' || cleanedText[sliceEnd] == ')')) {
+                    sliceEnd += 1
+                }
+                val sentence = cleanedText.substring(start, sliceEnd).trim()
+                if (sentence.isNotEmpty()) {
+                    result.add(sentence)
+                }
+                start = sliceEnd
+                while (start < n && cleanedText[start].isWhitespace()) {
+                    start += 1
+                }
+                i = start
+                continue
+            }
+            i = end
+            continue
+        }
+        i += 1
+    }
+    if (flushTail && start < n) {
+        val tail = cleanedText.substring(start).trim()
+        if (tail.isNotEmpty()) {
+            result.add(tail)
+        }
+    }
+    return result
+}
+
+private data class AvaSkillCategory(
+    val title: String,
+    val accent: Color,
+    val commands: List<String>,
+    val macros: List<SavedMacroRecord> = emptyList()
+)
+
+@Composable
+private fun AvaSkillsGridDialog(
+    approvedMacros: List<SavedMacroRecord>,
+    onDismiss: () -> Unit,
+    onRunCommand: (String) -> Unit,
+    onRunMacro: (SavedMacroRecord) -> Unit
+) {
+    val categories = remember(approvedMacros) {
+        listOf(
+            AvaSkillCategory(
+                title = "Информация",
+                accent = AvaCyanGlow,
+                commands = listOf("какая погода в Москве", "курс доллара", "который час")
+            ),
+            AvaSkillCategory(
+                title = "Приложения",
+                accent = AvaGoldGlow,
+                commands = listOf("открой 2ГИС", "открой Telegram")
+            ),
+            AvaSkillCategory(
+                title = "Сценарии",
+                accent = AvaPurpleAccent,
+                commands = listOf("какие макросы"),
+                macros = approvedMacros.take(3)
+            ),
+            AvaSkillCategory(
+                title = "Память",
+                accent = AvaGoldGlow,
+                commands = listOf("запомни...", "забудь это")
+            ),
+            AvaSkillCategory(
+                title = "Устройство",
+                accent = AvaCyanGlow,
+                commands = listOf("включи фонарик", "прибавь громкость", "Wi-Fi", "Bluetooth")
+            )
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .padding(vertical = 24.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = AvaBgDeepBlue,
+            border = BorderStroke(
+                1.dp,
+                Brush.horizontalGradient(listOf(AvaGoldGlow.copy(alpha = 0.65f), AvaCyanGlow.copy(alpha = 0.65f)))
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "Навыки AVA",
+                            color = Color(0xFFF5F7FA),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Нажмите на команду, чтобы выполнить её",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Закрыть",
+                            tint = Color(0xFFB6C2D9)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    categories.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { category ->
+                                AvaSkillCategoryCard(
+                                    category = category,
+                                    onRunCommand = onRunCommand,
+                                    onRunMacro = onRunMacro,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AvaSkillCategoryCard(
+    category: AvaSkillCategory,
+    onRunCommand: (String) -> Unit,
+    onRunMacro: (SavedMacroRecord) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xCC11192B),
+        border = BorderStroke(1.dp, category.accent.copy(alpha = 0.4f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = category.title,
+                color = category.accent,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            category.commands.forEach { cmd ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0x99070C18),
+                    border = BorderStroke(1.dp, Color(0xFF25344E)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onRunCommand(cmd) }
+                ) {
+                    Text(
+                        text = cmd,
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            category.macros.forEach { macro ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = category.accent.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, category.accent.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onRunMacro(macro) }
+                ) {
+                    Text(
+                        text = "▶ ${macro.title}",
+                        color = Color(0xFFF5F7FA),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 

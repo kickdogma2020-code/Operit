@@ -135,18 +135,21 @@ fun AiMessageComposable(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Слева: подпись ответа. zh/en — исходный текст апстрима, ru — ресурс.
+            // Подпись ответа ассистента
             Text(
-                text = stringResource(R.string.l10n_chat_response_label),
+                text = "AVA",
                 style = MaterialTheme.typography.labelSmall,
                 color = textColor.copy(alpha = 0.7f)
             )
             
             // 右侧：详细信息（角色名、模型信息）
             val detailText = buildString {
-                // 根据用户设置显示角色名称
-                if (showRoleName && message.roleName.isNotEmpty()) {
-                    append(message.roleName)
+                val normalizedRoleName = message.roleName.trim().let { raw ->
+                    if (raw.contains("Operit", ignoreCase = true)) "AVA" else raw
+                }
+                // Показываем имя роли справа, если это не дубль подписи "AVA" слева
+                if (showRoleName && normalizedRoleName.isNotEmpty() && !normalizedRoleName.equals("AVA", ignoreCase = true)) {
+                    append(normalizedRoleName)
                 }
                 
                 // 根据用户设置显示模型信息

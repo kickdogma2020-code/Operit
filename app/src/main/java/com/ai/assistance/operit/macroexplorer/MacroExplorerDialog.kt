@@ -84,10 +84,15 @@ private val MxCyan = Color(0xFF4EE2EC)
 private val MxGold = Color(0xFFF6C270)
 
 @Composable
-fun MacroExplorerDialog(onDismiss: () -> Unit) {
+fun MacroExplorerDialog(
+    onDismiss: () -> Unit,
+    initialMacroIdToEdit: Long? = null,
+    initialFailedStepIndex: Int? = null
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val apps by MacroExplorerStore.apps.collectAsState()
+    val appAliases by MacroExplorerStore.appAliases.collectAsState()
     val macros by MacroExplorerStore.macros.collectAsState()
     val allNodes by MacroExplorerStore.nodes.collectAsState()
     val allEdges by MacroExplorerStore.edges.collectAsState()
@@ -98,17 +103,33 @@ fun MacroExplorerDialog(onDismiss: () -> Unit) {
     val runner = remember { MacroStepRunner(context, overlay) }
     val draftGenerator = remember { MacroDraftGenerator(context) }
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(if (initialMacroIdToEdit != null) 1 else 0) }
     var search by remember { mutableStateOf("") }
     var isScanning by remember { mutableStateOf(false) }
     var isCrawling by remember { mutableStateOf(false) }
     var generatingPackage by remember { mutableStateOf<String?>(null) }
     var editingMacro by remember { mutableStateOf<SavedMacroRecord?>(null) }
+    var editingHighlightStepIndex by remember { mutableStateOf<Int?>(initialFailedStepIndex) }
+    var didAutoOpenEditor by remember(initialMacroIdToEdit) { mutableStateOf(false) }
     var failedMacroContext by remember { mutableStateOf<Pair<String, MacroExecutionResult>?>(null) }
     var deepLinksApp by remember { mutableStateOf<ScannedAppRecord?>(null) }
+    var editingAliasPackage by remember { mutableStateOf<String?>(null) }
+    var aliasDraft by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         MacroExplorerStore.ensureLoaded(context)
+    }
+
+    LaunchedEffect(macros, initialMacroIdToEdit) {
+        if (!didAutoOpenEditor && initialMacroIdToEdit != null) {
+            val match = macros.firstOrNull { it.id == initialMacroIdToEdit }
+            if (match != null) {
+                selectedTab = 1
+                editingMacro = match
+                editingHighlightStepIndex = initialFailedStepIndex
+                didAutoOpenEditor = true
+            }
+        }
     }
 
     Dialog(
@@ -205,10 +226,12 @@ fun MacroExplorerDialog(onDismiss: () -> Unit) {
 
                     Spacer(Modifier.height(10.dp))
 
-                    val filtered = remember(apps, search) {
+                    val filtered = remember(apps, appAliases, search) {
                         val q = search.trim().lowercase()
                         if (q.isEmpty()) apps else apps.filter {
-                            it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+                            it.appName.lowercase().contains(q) ||
+                                it.packageName.lowercase().contains(q) ||
+                                appAliases[it.packageName].orEmpty().any { alias -> alias.contains(q) }
                         }
                     }
 
@@ -283,6 +306,94 @@ fun MacroExplorerDialog(onDismiss: () -> Unit) {
                                                 }
                                             }
                                         )
+                                    }
+                                    val aliases = appAliases[app.packageName].orEmpty()
+                                    val isEditingThisAlias = editingAliasPackage == app.packageName
+                                    Spacer(Modifier.height(4.dp))
+                                    if (!isEditingThisAlias) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (aliases.isEmpty()) {
+                                                    "Синонимы: не заданы"
+                                                } else {
+                                                    "Синонимы: ${aliases.joinToString(", ")}"
+                                                },
+                                                color = if (aliases.isEmpty()) Color(0xFF8EA1BE) else MxGold,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = "Синонимы",
+                                                color = MxCyan,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier
+                                                    .clickable {
+                                                        editingAliasPackage = app.packageName
+                                                        aliasDraft = aliases.joinToString(", ")
+                                                    }
+                                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            OutlinedTextField(
+                                                value = aliasDraft,
+                                                onValueChange = { aliasDraft = it },
+                                                label = { Text("Синонимы через запятую", fontSize = 11.sp, color = Color(0xFFB6C2D9)) },
+                                                placeholder = { Text("телега, тг, чат", fontSize = 12.sp, color = Color(0xFF64748B)) },
+                                                textStyle = TextStyle(color = Color(0xFFF5F7FA), fontSize = 12.sp),
+                                                singleLine = true,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        editingAliasPackage = null
+                                                        aliasDraft = ""
+                                                    },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text("Отмена", fontSize = 11.sp, color = Color(0xFFCBD5E1))
+                                                }
+                                                Button(
+                                                    onClick = {
+                                                        val pkg = app.packageName
+                                                        val raw = aliasDraft
+                                                        scope.launch {
+                                                            MacroExplorerStore.setAliasesFromCsv(context, pkg, raw)
+                                                            editingAliasPackage = null
+                                                            aliasDraft = ""
+                                                            Toast.makeText(
+                                                                context,
+                                                                "Синонимы сохранены",
+                                                                Toast.LENGTH_SHORT
+                                                            ).show()
+                                                        }
+                                                    },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = MxCyan,
+                                                        contentColor = MxBg
+                                                    ),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text("Сохранить", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                        }
                                     }
                                     Spacer(Modifier.height(6.dp))
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -584,11 +695,16 @@ fun MacroExplorerDialog(onDismiss: () -> Unit) {
     editingMacro?.let { macro ->
         MacroEditorDialog(
             macro = macro,
-            onDismiss = { editingMacro = null },
+            highlightStepIndex = editingHighlightStepIndex,
+            onDismiss = {
+                editingMacro = null
+                editingHighlightStepIndex = null
+            },
             onSave = { updated ->
                 scope.launch {
                     MacroExplorerStore.saveMacro(context, updated)
                     editingMacro = null
+                    editingHighlightStepIndex = null
                     Toast.makeText(context, "Макрос сохранён", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -981,6 +1097,7 @@ private fun AppDeepLinksDialog(
 @Composable
 private fun MacroEditorDialog(
     macro: SavedMacroRecord,
+    highlightStepIndex: Int? = null,
     onDismiss: () -> Unit,
     onSave: (SavedMacroRecord) -> Unit
 ) {
@@ -1175,6 +1292,7 @@ private fun MacroEditorDialog(
                                             index = idx,
                                             total = editableSteps.size,
                                             step = entry.item,
+                                            isHighlighted = highlightStepIndex == idx + 1,
                                             onStepChange = { updatedItem ->
                                                 editableSteps = editableSteps.toMutableList().also { list ->
                                                     list[idx] = entry.copy(item = updatedItem)
@@ -1401,15 +1519,20 @@ private fun VisualMacroStepCard(
     index: Int,
     total: Int,
     step: MacroStepItem,
+    isHighlighted: Boolean = false,
     onStepChange: (MacroStepItem) -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val errorColor = Color(0xFFEF4444)
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MxCard,
-        border = BorderStroke(1.dp, Color(0xFF25344E)),
+        color = if (isHighlighted) Color(0xFF23131A) else MxCard,
+        border = BorderStroke(
+            width = if (isHighlighted) 1.5.dp else 1.dp,
+            color = if (isHighlighted) errorColor.copy(alpha = 0.9f) else Color(0xFF25344E)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
@@ -1419,12 +1542,12 @@ private fun VisualMacroStepCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = MxGold.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, MxGold.copy(alpha = 0.55f))
+                    color = if (isHighlighted) errorColor.copy(alpha = 0.22f) else MxGold.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, if (isHighlighted) errorColor.copy(alpha = 0.85f) else MxGold.copy(alpha = 0.55f))
                 ) {
                     Text(
                         text = "${index + 1}",
-                        color = MxGold,
+                        color = if (isHighlighted) Color(0xFFFCA5A5) else MxGold,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
@@ -1440,6 +1563,22 @@ private fun VisualMacroStepCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (isHighlighted) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = errorColor.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, errorColor.copy(alpha = 0.7f)),
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        Text(
+                            text = "Сбой",
+                            color = Color(0xFFFCA5A5),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onMoveUp,
                     enabled = index > 0,

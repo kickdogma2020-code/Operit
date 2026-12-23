@@ -41,6 +41,7 @@ import com.ai.assistance.operit.data.model.ConversationSummaryConfig
 import com.ai.assistance.operit.data.preferences.ApiPreferences
 import com.ai.assistance.operit.data.preferences.ExternalHttpApiPreferences
 import com.ai.assistance.operit.data.preferences.WakeWordPreferences
+import com.ai.assistance.operit.macroexplorer.AvaFastChatPrefs
 import com.ai.assistance.operit.util.stream.MutableSharedStream
 import com.ai.assistance.operit.util.stream.Stream
 import com.ai.assistance.operit.util.stream.StreamCollector
@@ -997,7 +998,8 @@ class EnhancedAIService private constructor(private val context: Context) {
 
                     // Prepare conversation history with system prompt
                     val preparedHistory =
-                            prepareConversationHistory(
+                        injectFastVoiceSystemPromptIfNeeded(
+                            history = prepareConversationHistory(
                                     execContext.conversationHistory, // 始终使用内部历史记录
                                     message,
                                     chatId,
@@ -1013,7 +1015,10 @@ class EnhancedAIService private constructor(private val context: Context) {
                                     functionType,
                                     modelSnapshot.config,
                                     memorySpaceIdOverride
-                            )
+                            ),
+                            functionType = functionType,
+                            isSubTask = isSubTask
+                        )
                     val tAfterPrepareHistory = messageTimingNow()
                     AppLogger.d(TAG, "sendMessage本地耗时: prepareConversationHistory=${tAfterPrepareHistory - startTime}ms")
                     
@@ -2720,6 +2725,32 @@ class EnhancedAIService private constructor(private val context: Context) {
                 dispatchSystemPromptComposeHooks,
                 dispatchToolPromptComposeHooks
         )
+    }
+
+    private fun injectFastVoiceSystemPromptIfNeeded(
+        history: List<PromptTurn>,
+        functionType: FunctionType,
+        isSubTask: Boolean
+    ): List<PromptTurn> {
+        if (isSubTask || functionType != FunctionType.CHAT) return history
+
+        val avaSystemPrompt = AvaFastChatPrefs.buildSystemPrompt(context)
+        if (history.any { it.kind == PromptTurnKind.SYSTEM && it.content.contains("Тебя зовут AVA (Ава)") }) {
+            return history
+        }
+
+        val systemIdx = history.indexOfFirst { it.kind == PromptTurnKind.SYSTEM }
+        return if (systemIdx >= 0) {
+            history.mapIndexed { idx, turn ->
+                if (idx == systemIdx) {
+                    turn.copy(content = "${turn.content.trimEnd()}\n\n$avaSystemPrompt")
+                } else {
+                    turn
+                }
+            }
+        } else {
+            listOf(PromptTurn(kind = PromptTurnKind.SYSTEM, content = avaSystemPrompt)) + history
+        }
     }
 
     private fun serializePromptHookModelParameters(

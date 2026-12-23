@@ -94,130 +94,27 @@ class UpdateManager private constructor(private val context: Context) {
             return p1.patchIndex.compareTo(p2.patchIndex)
         }
 
-        /** 检查更新，返回更新状态 用于从MainActivity直接检查更新 */
+        /** Проверка обновлений оригинального Operit отключена для личной сборки AVA */
         suspend fun checkForUpdates(context: Context, currentVersion: String): UpdateStatus {
-            val manager = getInstance(context)
-            return manager.checkForUpdatesInternal(currentVersion)
+            AppLogger.d("UpdateManager", "Upstream Operit update check disabled for AVA")
+            return UpdateStatus.UpToDate
         }
     }
 
     suspend fun checkForUpdatesSilently(currentVersion: String) {
-        AppLogger.d(TAG, "checkForUpdatesSilently() start: currentVersion=$currentVersion")
-        try {
-            val result = checkForUpdatesInternal(currentVersion)
-            AppLogger.d(TAG, "checkForUpdatesSilently() done: status=${result::class.java.simpleName}")
-            if (result is UpdateStatus.Available || result is UpdateStatus.PatchAvailable) {
-                _updateStatus.postValue(result)
-            }
-        } catch (e: Exception) {
-            AppLogger.w(TAG, "checkForUpdatesSilently() failed", e)
-        }
+        AppLogger.d(TAG, "checkForUpdatesSilently() skipped: disabled for AVA (currentVersion=$currentVersion)")
     }
 
-    /** 开始更新检查流程 */
+    /** Проверка обновлений отключена для личной сборки AVA */
     suspend fun checkForUpdates(currentVersion: String) {
-        AppLogger.d(TAG, "checkForUpdates() start: currentVersion=$currentVersion")
-        _updateStatus.postValue(UpdateStatus.Checking)
-
-        try {
-            val result = checkForUpdatesInternal(currentVersion)
-            AppLogger.d(TAG, "checkForUpdates() done: status=${result::class.java.simpleName}")
-            _updateStatus.postValue(result)
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Update check failed", e)
-            _updateStatus.postValue(UpdateStatus.Error(context.getString(R.string.update_check_failed, e.message)))
-        }
+        AppLogger.d(TAG, "checkForUpdates() skipped: disabled for AVA (currentVersion=$currentVersion)")
+        _updateStatus.postValue(UpdateStatus.UpToDate)
     }
 
-    /** 检查更新的内部实现 */
+    /** Внутренняя проверка обновлений отключена (не обращаемся к GitHub Operit) */
     private suspend fun checkForUpdatesInternal(currentVersion: String): UpdateStatus {
-        return withContext(Dispatchers.IO) {
-            try {
-                val betaEnabled = try {
-                    UserPreferencesManager.getInstance(context).isBetaPlanEnabled()
-                } catch (_: Exception) {
-                    false
-                }
-
-                AppLogger.d(TAG, "checkForUpdatesInternal(): currentVersion=$currentVersion betaEnabled=$betaEnabled")
-
-                val patchUpdate: UpdateStatus? =
-                    if (betaEnabled) {
-                        AppLogger.d(TAG, "beta enabled, trying patch update releases...")
-                        val patch = tryFetchLatestPatchUpdate(currentVersion)
-                        if (patch != null) {
-                            val p = patch as? UpdateStatus.PatchAvailable
-                            AppLogger.i(
-                                TAG,
-                                "patch update found: newVersion=${p?.newVersion} patchUrl=${p?.patchUrl} metaUrl=${p?.metaUrl}"
-                            )
-                        } else {
-                            AppLogger.d(TAG, "no patch update found")
-                        }
-                        patch
-                    } else {
-                        null
-                    }
-
-                // 从字符串资源中获取GitHub仓库信息
-                val aboutWebsite = context.getString(R.string.about_website)
-
-                // 解析GitHub仓库链接 - 处理HTML格式
-                val htmlContent = aboutWebsite.replace("&lt;", "<").replace("&gt;", ">")
-                val githubUrlPattern = "https://github.com/([^/\"<>]+)/([^/\"<>]+)".toRegex()
-                val matchResult = githubUrlPattern.find(htmlContent)
-
-                val (repoOwner, repoName) =
-                        if (matchResult != null) {
-                            Pair(matchResult.groupValues[1], matchResult.groupValues[2])
-                        } else {
-                            Pair("AAswordman", "Operit") // 默认值
-                        }
-
-                val githubReleaseUtil = GithubReleaseUtil(context)
-                val releaseInfo = githubReleaseUtil.fetchLatestReleaseInfo(repoOwner, repoName)
-
-                AppLogger.d(
-                    TAG,
-                    "normal release check: repo=$repoOwner/$repoName releaseInfo=${releaseInfo?.version}"
-                )
-
-                if (releaseInfo != null) {
-                    val normalUpdate: UpdateStatus =
-                        if (compareVersions(releaseInfo.version, currentVersion) > 0) {
-                            UpdateStatus.Available(
-                            newVersion = releaseInfo.version,
-                            updateUrl = releaseInfo.releasePageUrl,
-                            releaseNotes = releaseInfo.releaseNotes,
-                            downloadUrl = releaseInfo.downloadUrl
-                            )
-                        } else {
-                            UpdateStatus.UpToDate
-                        }
-
-                    val patch = patchUpdate as? UpdateStatus.PatchAvailable
-                    val normal = normalUpdate as? UpdateStatus.Available
-                    if (patch != null && normal != null) {
-                        val finalStatus = if (compareVersions(normal.newVersion, patch.newVersion) >= 0) {
-                            normalUpdate
-                        } else {
-                            patchUpdate
-                        }
-
-                        return@withContext finalStatus
-                    }
-
-                    val finalStatus = patchUpdate ?: normalUpdate
-                    finalStatus
-                } else {
-                    val finalStatus = patchUpdate ?: UpdateStatus.Error(context.getString(R.string.update_cannot_fetch_info))
-                    finalStatus
-                }
-            } catch (e: Exception) {
-                AppLogger.e(TAG, "Error checking for updates", e)
-                return@withContext UpdateStatus.Error(context.getString(R.string.update_check_failed, e.message))
-            }
-        }
+        AppLogger.d(TAG, "checkForUpdatesInternal() skipped: disabled for AVA (currentVersion=$currentVersion)")
+        return UpdateStatus.UpToDate
     }
 
     private suspend fun tryFetchLatestPatchUpdate(currentVersion: String): UpdateStatus? {

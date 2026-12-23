@@ -208,6 +208,13 @@ fun OperitTheme(content: @Composable () -> Unit) {
             val insetsController = window.decorView.let { decorView ->
                 androidx.core.view.WindowCompat.getInsetsController(window, decorView)
             }
+
+            // Тёмный фон окна AVA (#070C18), чтобы убрать белую вспышку при старте/перерисовке
+            if (darkTheme) {
+                window.setBackgroundDrawable(
+                    android.graphics.drawable.ColorDrawable(AvaBackground.toArgb())
+                )
+            }
             
             // 始终保持沉浸式模式，让Compose处理状态栏背景
             WindowCompat.setDecorFitsSystemWindows(window, false)

@@ -404,12 +404,8 @@ fun OperitApp(
             pluginDenylistRepository.refreshFromRemote()
         }
 
-        if (remoteAnnouncement != null) return@LaunchedEffect
-
-        val announcement = remoteAnnouncementRepository.fetchDisplayableAnnouncement()
-        if (announcement != null && remoteAnnouncementPreferences.shouldShow(announcement.version)) {
-            remoteAnnouncement = announcement
-        }
+        // Отключён показ объявлений и промо-окон оригинального Operit поверх экрана AVA
+        return@LaunchedEffect
     }
 
     // Get FPS counter display setting
@@ -577,14 +573,6 @@ fun OperitApp(
             }
         }
 
-        remoteAnnouncement?.let { announcement ->
-            RemoteAnnouncementDialog(
-                title = announcement.title,
-                body = announcement.body,
-                acknowledgeText = announcement.acknowledgeText,
-                countdownSeconds = announcement.countdownSec,
-                onAcknowledge = { dismissRemoteAnnouncement() }
-            )
-        }
+        // RemoteAnnouncementDialog оригинального Operit отключён для личного приложения AVA
     }
 }

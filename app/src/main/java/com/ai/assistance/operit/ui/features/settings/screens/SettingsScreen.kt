@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -56,6 +57,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -100,8 +103,21 @@ import com.ai.assistance.operit.core.tools.agent.AvaAutopilotStateHolder
 import com.ai.assistance.operit.core.tools.agent.AvaLearningMemoryManager
 import com.ai.assistance.operit.core.tools.agent.AvaMacroRecorder
 import com.ai.assistance.operit.core.tools.agent.AvaMacroRunner
+import android.app.NotificationManager
+import android.content.Context
+import android.media.AudioManager
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChipDefaults
 import com.ai.assistance.operit.macroexplorer.AvaFastChatPrefs
+import com.ai.assistance.operit.macroexplorer.AvaMemoryItem
+import com.ai.assistance.operit.macroexplorer.AvaPersonality
+import com.ai.assistance.operit.macroexplorer.AvaResponseMode
 import com.ai.assistance.operit.macroexplorer.MacroExplorerDialog
+import com.ai.assistance.operit.macroexplorer.MacroExplorerStore
+import com.ai.assistance.operit.macroexplorer.MacroOverlayController
+import com.ai.assistance.operit.macroexplorer.MacroStepRunner
+import com.ai.assistance.operit.macroexplorer.SavedMacroRecord
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.PlayArrow
@@ -171,12 +187,26 @@ fun SettingsScreen(
     val autopilotState by AvaAutopilotStateHolder.state.collectAsState()
     var correctionRules by remember { mutableStateOf<List<AvaLearningRuleEntity>>(emptyList()) }
     var correctionMemoryExpanded by remember { mutableStateOf(true) }
+    var memoryTabIndex by remember { mutableIntStateOf(0) }
 
     val ttsType by speechPrefs.ttsServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_TTS_SERVICE_TYPE)
     val sttType by speechPrefs.sttServiceTypeFlow.collectAsState(initial = SpeechServicesPreferences.DEFAULT_STT_SERVICE_TYPE)
     val autoReadEnabled by apiPrefs.enableAutoReadFlow.collectAsState(initial = ApiPreferences.DEFAULT_ENABLE_AUTO_READ)
     val fastResponseEnabled by AvaFastChatPrefs.fastResponseEnabled.collectAsState()
     val continueConversationEnabled by AvaFastChatPrefs.continueConversationEnabled.collectAsState()
+    val selectedPersonality by AvaFastChatPrefs.personality.collectAsState()
+    val selectedResponseMode by AvaFastChatPrefs.responseMode.collectAsState()
+    val leaveHomeMacroId by AvaFastChatPrefs.leaveHomeMacroId.collectAsState()
+    val arriveHomeMacroId by AvaFastChatPrefs.arriveHomeMacroId.collectAsState()
+    val memoryFacts by AvaFastChatPrefs.facts.collectAsState()
+    val deferredNotes by AvaFastChatPrefs.deferredNotes.collectAsState()
+    val weatherCityPref by AvaFastChatPrefs.weatherCity.collectAsState()
+    val quietHoursEnabled by AvaFastChatPrefs.quietHoursEnabled.collectAsState()
+    var weatherCityDraft by remember(weatherCityPref) { mutableStateOf(weatherCityPref) }
+    val explorerMacros by MacroExplorerStore.macros.collectAsState()
+    val approvedExplorerMacros = remember(explorerMacros) { explorerMacros.filterNot { it.isDraft } }
+    var leaveMacroMenuExpanded by remember { mutableStateOf(false) }
+    var homeMacroMenuExpanded by remember { mutableStateOf(false) }
 
     // Live permissions state
     var accessibilityEnabled by remember { mutableStateOf(false) }
@@ -216,6 +246,7 @@ fun SettingsScreen(
 
     LaunchedEffect(Unit) {
         AvaFastChatPrefs.ensureLoaded(context)
+        MacroExplorerStore.ensureLoaded(context)
         accessibilityEnabled =
             runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false) ||
                 runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)
@@ -658,7 +689,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Компактный блок «Память исправлений AVA»
+            // Компактный блок «Память AVA» (3 вкладки: Факты / Исправления / Отложено)
             Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = Color(0xFF25344E))
             Spacer(modifier = Modifier.height(8.dp))
@@ -684,17 +715,13 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Память исправлений AVA",
+                                text = "Память AVA",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFF5F7FA)
                             )
                             Text(
-                                text = if (correctionRules.isEmpty()) {
-                                    "Сохранённых правил пока нет"
-                                } else {
-                                    "Правил в памяти: ${correctionRules.size}"
-                                },
+                                text = "Факты: ${memoryFacts.size} · Исправления: ${correctionRules.size} · Отложено: ${deferredNotes.size}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFB6C2D9)
                             )
@@ -709,7 +736,7 @@ fun SettingsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
-                                contentDescription = "Обновить правила",
+                                contentDescription = "Обновить память",
                                 tint = Color(0xFF4EE2EC),
                                 modifier = Modifier.size(18.dp)
                             )
@@ -727,87 +754,209 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (correctionRules.isEmpty()) {
-                                Text(
-                                    text = "Когда AVA ошибётся в макросе или автопилоте, нажмите «Исправить» и задайте правильное действие — правило появится здесь.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF94A3B8)
+                            TabRow(
+                                selectedTabIndex = memoryTabIndex,
+                                containerColor = Color.Transparent,
+                                contentColor = Color(0xFFF6C270)
+                            ) {
+                                Tab(
+                                    selected = memoryTabIndex == 0,
+                                    onClick = { memoryTabIndex = 0 },
+                                    text = { Text("Факты", maxLines = 1, style = MaterialTheme.typography.labelSmall) }
                                 )
-                            } else {
-                                correctionRules.forEach { rule ->
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = Color(0xFF11192B),
-                                        border = BorderStroke(1.dp, Color(0xFF1E293B))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                Tab(
+                                    selected = memoryTabIndex == 1,
+                                    onClick = { memoryTabIndex = 1 },
+                                    text = { Text("Исправления", maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                )
+                                Tab(
+                                    selected = memoryTabIndex == 2,
+                                    onClick = { memoryTabIndex = 2 },
+                                    text = { Text("Отложено", maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+
+                            when (memoryTabIndex) {
+                                0 -> {
+                                    if (memoryFacts.isEmpty()) {
+                                        Text(
+                                            text = "Скажите или напишите AVA «запомни …» — факт появится здесь.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF94A3B8)
+                                        )
+                                    } else {
+                                        memoryFacts.forEach { item: AvaMemoryItem ->
+                                            Surface(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color(0xFF11192B),
+                                                border = BorderStroke(1.dp, Color(0xFF1E293B))
                                             ) {
-                                                val (typeLabel, typeColor) = when (rule.ruleType) {
-                                                    "route" -> "Маршрут" to Color(0xFF4EE2EC)
-                                                    "preference" -> "Предпочтение" to Color(0xFF93C5FD)
-                                                    else -> "Исправление" to Color(0xFFF6C270)
-                                                }
-                                                val meta = if (rule.hitCount > 1) "$typeLabel • ×${rule.hitCount}" else typeLabel
-                                                Text(
-                                                    text = meta,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = typeColor,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                                if (rule.situation.isNotBlank()) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
                                                     Text(
-                                                        text = rule.situation,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = Color(0xFFB6C2D9),
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        text = item.text,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color(0xFFF5F7FA),
+                                                        maxLines = 3,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
                                                     )
-                                                }
-                                                Text(
-                                                    text = rule.correctAction,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = Color(0xFFF5F7FA),
-                                                    maxLines = 3,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            TextButton(
-                                                onClick = {
-                                                    scope.launch {
-                                                        val removed = AvaLearningMemoryManager.deleteRule(context, rule)
-                                                        if (removed) {
-                                                            correctionRules = AvaLearningMemoryManager.getRules(context)
-                                                            Toast.makeText(
-                                                                context,
-                                                                "Правило удалено из памяти AVA",
-                                                                Toast.LENGTH_SHORT
-                                                            ).show()
-                                                        } else {
-                                                            Toast.makeText(
-                                                                context,
-                                                                "Не удалось удалить правило",
-                                                                Toast.LENGTH_SHORT
-                                                            ).show()
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    TextButton(
+                                                        onClick = {
+                                                            AvaFastChatPrefs.deleteFact(context, item.id)
+                                                            Toast.makeText(context, "Факт удалён", Toast.LENGTH_SHORT).show()
                                                         }
+                                                    ) {
+                                                        Text(
+                                                            text = "Забыть",
+                                                            color = Color(0xFFFF6B6B),
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            style = MaterialTheme.typography.labelMedium
+                                                        )
                                                     }
                                                 }
+                                            }
+                                        }
+                                    }
+                                }
+                                1 -> {
+                                    if (correctionRules.isEmpty()) {
+                                        Text(
+                                            text = "Когда AVA ошибётся в макросе или автопилоте, нажмите «Исправить» и задайте правильное действие — правило появится здесь.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF94A3B8)
+                                        )
+                                    } else {
+                                        correctionRules.forEach { rule ->
+                                            Surface(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color(0xFF11192B),
+                                                border = BorderStroke(1.dp, Color(0xFF1E293B))
                                             ) {
-                                                Text(
-                                                    text = "Забыть",
-                                                    color = Color(0xFFFF6B6B),
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    style = MaterialTheme.typography.labelMedium
-                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        val (typeLabel, typeColor) = when (rule.ruleType) {
+                                                            "route" -> "Маршрут" to Color(0xFF4EE2EC)
+                                                            "preference" -> "Предпочтение" to Color(0xFF93C5FD)
+                                                            else -> "Исправление" to Color(0xFFF6C270)
+                                                        }
+                                                        val meta = if (rule.hitCount > 1) "$typeLabel • ×${rule.hitCount}" else typeLabel
+                                                        Text(
+                                                            text = meta,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = typeColor,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                        if (rule.situation.isNotBlank()) {
+                                                            Text(
+                                                                text = rule.situation,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = Color(0xFFB6C2D9),
+                                                                maxLines = 2,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = rule.correctAction,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = Color(0xFFF5F7FA),
+                                                            maxLines = 3,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    TextButton(
+                                                        onClick = {
+                                                            scope.launch {
+                                                                val removed = AvaLearningMemoryManager.deleteRule(context, rule)
+                                                                if (removed) {
+                                                                    correctionRules = AvaLearningMemoryManager.getRules(context)
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        "Правило удалено из памяти AVA",
+                                                                        Toast.LENGTH_SHORT
+                                                                    ).show()
+                                                                } else {
+                                                                    Toast.makeText(
+                                                                        context,
+                                                                        "Не удалось удалить правило",
+                                                                        Toast.LENGTH_SHORT
+                                                                    ).show()
+                                                                }
+                                                            }
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = "Забыть",
+                                                            color = Color(0xFFFF6B6B),
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            style = MaterialTheme.typography.labelMedium
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    if (deferredNotes.isEmpty()) {
+                                        Text(
+                                            text = "Скажите или напишите AVA «запомни на потом …» — заметка или ссылка сохранится здесь.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFF94A3B8)
+                                        )
+                                    } else {
+                                        deferredNotes.forEach { item: AvaMemoryItem ->
+                                            Surface(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color(0xFF11192B),
+                                                border = BorderStroke(1.dp, Color(0xFF1E293B))
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = item.text,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = Color(0xFF4EE2EC),
+                                                        maxLines = 3,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    TextButton(
+                                                        onClick = {
+                                                            AvaFastChatPrefs.deleteDeferredNote(context, item.id)
+                                                            Toast.makeText(context, "Заметка удалена", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    ) {
+                                                        Text(
+                                                            text = "Забыть",
+                                                            color = Color(0xFFFF6B6B),
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            style = MaterialTheme.typography.labelMedium
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -816,6 +965,232 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // 5. Характер и ответы
+        AvaCoreCard(
+            icon = Icons.Default.Psychology,
+            title = "Характер и ответы",
+            subtitle = "${selectedPersonality.label} · ${selectedResponseMode.label}",
+            containerColor = cardContainerColor
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Личность",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFF6C270),
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AvaPersonality.entries.forEach { persona ->
+                    FilterChip(
+                        selected = selectedPersonality == persona,
+                        onClick = { AvaFastChatPrefs.setPersonality(context, persona) },
+                        label = { Text(persona.label, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF4EE2EC).copy(alpha = 0.22f),
+                            selectedLabelColor = Color(0xFF4EE2EC),
+                            labelColor = Color(0xFFB6C2D9)
+                        )
+                    )
+                }
+            }
+            Text(
+                text = selectedPersonality.summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFB6C2D9)
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = Color(0xFF25344E))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = "Режим ответа",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFF6C270),
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AvaResponseMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = selectedResponseMode == mode,
+                        onClick = { AvaFastChatPrefs.setResponseMode(context, mode) },
+                        label = { Text(mode.label, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFFF6C270).copy(alpha = 0.22f),
+                            selectedLabelColor = Color(0xFFF6C270),
+                            labelColor = Color(0xFFB6C2D9)
+                        )
+                    )
+                }
+            }
+            Text(
+                text = selectedResponseMode.summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFB6C2D9)
+            )
+        }
+
+        // 5b. Присутствие (город погоды и тихие часы)
+        AvaCoreCard(
+            icon = Icons.Default.GraphicEq,
+            title = "Присутствие",
+            subtitle = if (quietHoursEnabled) {
+                "Погода: $weatherCityPref · Тихие часы 23:00–07:00"
+            } else {
+                "Погода: $weatherCityPref · Тихие часы выкл."
+            },
+            containerColor = cardContainerColor
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Город погоды по умолчанию",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFFF5F7FA),
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = weatherCityDraft,
+                    onValueChange = { weatherCityDraft = it },
+                    placeholder = { Text("Москва") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        val savedCity = weatherCityDraft.trim().ifBlank { AvaFastChatPrefs.DEFAULT_WEATHER_CITY }
+                        AvaFastChatPrefs.setWeatherCity(context, savedCity)
+                        weatherCityDraft = savedCity
+                        Toast.makeText(context, "Город погоды: $savedCity", Toast.LENGTH_SHORT).show()
+                    }
+                ) {
+                    Text("Сохранить", maxLines = 1)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            HorizontalDivider(color = Color(0xFF25344E))
+            Spacer(modifier = Modifier.height(8.dp))
+            val quietNow = remember(quietHoursEnabled) { AvaFastChatPrefs.isInQuietHoursNow(context) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Тихие часы (23:00–07:00)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFF5F7FA),
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        text = if (quietNow) {
+                            "Сейчас активно: автопродолжение выкл., громкость TTS снижена"
+                        } else {
+                            "В тихие часы не запускать автопродолжение и снижать громкость TTS"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (quietNow) Color(0xFFF6C270) else Color(0xFFB6C2D9)
+                    )
+                }
+                Switch(
+                    checked = quietHoursEnabled,
+                    onCheckedChange = { enabled ->
+                        AvaFastChatPrefs.setQuietHoursEnabled(context, enabled)
+                    }
+                )
+            }
+        }
+
+        // 6. Рутины (быстрые режимы)
+        AvaCoreCard(
+            icon = Icons.Default.PlayArrow,
+            title = "Рутины (быстрые режимы)",
+            subtitle = "Сон, кино и привязка утверждённых макросов",
+            containerColor = cardContainerColor
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AvaRoutineActionRow(
+                    title = "Режим сна",
+                    subtitle = "Тихий режим, яркость минимум",
+                    onRun = { applySleepRoutine(context) }
+                )
+                HorizontalDivider(color = Color(0xFF25344E))
+                AvaRoutineActionRow(
+                    title = "Режим кино",
+                    subtitle = "Яркость 30%, без уведомлений",
+                    onRun = { applyCinemaRoutine(context) }
+                )
+                HorizontalDivider(color = Color(0xFF25344E))
+                val leaveMacro = approvedExplorerMacros.firstOrNull { it.id == leaveHomeMacroId }
+                AvaMacroRoutineRow(
+                    title = "Я ухожу",
+                    boundMacro = leaveMacro,
+                    approvedMacros = approvedExplorerMacros,
+                    menuExpanded = leaveMacroMenuExpanded,
+                    onMenuExpandChange = { leaveMacroMenuExpanded = it },
+                    onSelectMacro = { macro ->
+                        AvaFastChatPrefs.setLeaveHomeMacroId(context, macro?.id ?: -1L)
+                        leaveMacroMenuExpanded = false
+                    },
+                    onRun = {
+                        if (leaveMacro == null) {
+                            Toast.makeText(context, "Сначала привяжите утверждённый макрос", Toast.LENGTH_SHORT).show()
+                        } else {
+                            scope.launch {
+                                val runner = MacroStepRunner(context, MacroOverlayController(context))
+                                val res = runner.run(leaveMacro.title, leaveMacro.stepsJson, leaveMacro.targetPackage)
+                                Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+                HorizontalDivider(color = Color(0xFF25344E))
+                val homeMacro = approvedExplorerMacros.firstOrNull { it.id == arriveHomeMacroId }
+                AvaMacroRoutineRow(
+                    title = "Я дома",
+                    boundMacro = homeMacro,
+                    approvedMacros = approvedExplorerMacros,
+                    menuExpanded = homeMacroMenuExpanded,
+                    onMenuExpandChange = { homeMacroMenuExpanded = it },
+                    onSelectMacro = { macro ->
+                        AvaFastChatPrefs.setArriveHomeMacroId(context, macro?.id ?: -1L)
+                        homeMacroMenuExpanded = false
+                    },
+                    onRun = {
+                        if (homeMacro == null) {
+                            Toast.makeText(context, "Сначала привяжите утверждённый макрос", Toast.LENGTH_SHORT).show()
+                        } else {
+                            scope.launch {
+                                val runner = MacroStepRunner(context, MacroOverlayController(context))
+                                val res = runner.run(homeMacro.title, homeMacro.stepsJson, homeMacro.targetPackage)
+                                Toast.makeText(context, res.message, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
             }
         }
 
@@ -1001,4 +1376,213 @@ private fun PermissionStatusRow(
             )
         }
     }
+}
+
+@Composable
+private fun AvaRoutineActionRow(
+    title: String,
+    subtitle: String,
+    onRun: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFF5F7FA),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFB6C2D9),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Button(onClick = onRun) {
+            Text("Запустить", maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun AvaMacroRoutineRow(
+    title: String,
+    boundMacro: SavedMacroRecord?,
+    approvedMacros: List<SavedMacroRecord>,
+    menuExpanded: Boolean,
+    onMenuExpandChange: (Boolean) -> Unit,
+    onSelectMacro: (SavedMacroRecord?) -> Unit,
+    onRun: () -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFF5F7FA),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = boundMacro?.title ?: "Макрос не привязан",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (boundMacro != null) Color(0xFF4EE2EC) else Color(0xFFB6C2D9),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = { onMenuExpandChange(true) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Выбрать макрос", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { onMenuExpandChange(false) }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Не привязан") },
+                        onClick = { onSelectMacro(null) }
+                    )
+                    if (approvedMacros.isEmpty()) {
+                        DropdownMenuItem(
+                            text = { Text("Нет утверждённых макросов") },
+                            onClick = { onMenuExpandChange(false) }
+                        )
+                    } else {
+                        approvedMacros.forEach { macro ->
+                            DropdownMenuItem(
+                                text = { Text(macro.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                onClick = { onSelectMacro(macro) }
+                            )
+                        }
+                    }
+                }
+            }
+            Button(
+                onClick = onRun,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("Запустить", maxLines = 1)
+            }
+        }
+    }
+}
+
+private fun applySleepRoutine(context: Context) {
+    val notes = mutableListOf<String>()
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val canControlDnd = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+        nm?.isNotificationPolicyAccessGranted == true
+    if (canControlDnd && am != null) {
+        runCatching {
+            am.ringerMode = AudioManager.RINGER_MODE_SILENT
+            notes.add("тихий режим")
+        }.onFailure {
+            runCatching { am.ringerMode = AudioManager.RINGER_MODE_VIBRATE }
+            notes.add("вибрация")
+        }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        notes.add("нужен доступ «Не беспокоить»")
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    val canWriteSettings = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(context)
+    if (canWriteSettings) {
+        runCatching {
+            Settings.System.putInt(
+                context.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 15)
+            notes.add("яркость минимум")
+        }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        notes.add("нужно право изменения настроек")
+        runCatching {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    val msg = if (notes.isEmpty()) "Режим сна включён" else "Режим сна: ${notes.joinToString(", ")}"
+    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+}
+
+private fun applyCinemaRoutine(context: Context) {
+    val notes = mutableListOf<String>()
+    val canWriteSettings = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(context)
+    if (canWriteSettings) {
+        runCatching {
+            Settings.System.putInt(
+                context.contentResolver,
+                Settings.System.SCREEN_BRIGHTNESS_MODE,
+                Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+            )
+            // ~30% от 255 = 76
+            Settings.System.putInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 76)
+            notes.add("яркость 30%")
+        }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        notes.add("нужно право изменения настроек")
+        runCatching {
+            context.startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    val canControlDnd = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+        nm?.isNotificationPolicyAccessGranted == true
+    if (canControlDnd && nm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        runCatching {
+            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_NONE)
+            notes.add("без уведомлений")
+        }
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        notes.add("нужен доступ «Не беспокоить»")
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
+    val msg = if (notes.isEmpty()) "Режим кино включён" else "Режим кино: ${notes.joinToString(", ")}"
+    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
 }

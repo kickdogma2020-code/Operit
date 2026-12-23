@@ -12,6 +12,7 @@ import com.ai.assistance.operit.data.model.FunctionType
 import com.ai.assistance.operit.data.preferences.FunctionalConfigManager
 import com.ai.assistance.operit.data.preferences.ModelConfigManager
 import com.ai.assistance.operit.data.repository.UIHierarchyManager
+import com.ai.assistance.operit.services.AvaAccessibilityService
 import com.ai.assistance.operit.services.floating.AvaAutopilotOverlayService
 import com.ai.assistance.operit.util.AppLogger
 import kotlinx.coroutines.CancellationException
@@ -93,7 +94,7 @@ object AvaAutopilotEngine {
                 .joinToString("\n\n")
 
         return try {
-            if (!UIHierarchyManager.isAccessibilityServiceEnabled(context)) {
+            if (!isAccessibilityEnabledAnywhere(context)) {
                 val msg = "Служба специальных возможностей (Accessibility) не включена"
                 AvaAutopilotStateHolder.fail(msg)
                 return msg
@@ -106,7 +107,11 @@ object AvaAutopilotEngine {
 
                 // 1. OBSERVE
                 AvaAutopilotStateHolder.updateStep(step, "Шаг $step: Анализ экрана…")
-                val xml = UIHierarchyManager.getUIHierarchy(context)
+                var xml = UIHierarchyManager.getUIHierarchy(context)
+                if (xml.isBlank()) {
+                    delay(300)
+                    xml = UIHierarchyManager.getUIHierarchy(context)
+                }
                 val (pkgName, activityName) = UIHierarchyManager.extractWindowInfo(xml)
                 val nodes = parseCompactNodes(xml)
                 val compactTree = formatCompactTree(pkgName, activityName, nodes)
@@ -444,5 +449,27 @@ object AvaAutopilotEngine {
             "done" -> "Готово"
             else -> cmd.action
         }
+    }
+
+    private fun isAccessibilityEnabledAnywhere(context: Context): Boolean {
+        if (runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)) {
+            return true
+        }
+        if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) {
+            return true
+        }
+        return runCatching {
+            val enabled = Settings.Secure.getInt(
+                context.contentResolver,
+                Settings.Secure.ACCESSIBILITY_ENABLED,
+                0
+            ) == 1
+            if (!enabled) return@runCatching false
+            val services = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            services.contains(context.packageName, ignoreCase = true)
+        }.getOrDefault(false)
     }
 }

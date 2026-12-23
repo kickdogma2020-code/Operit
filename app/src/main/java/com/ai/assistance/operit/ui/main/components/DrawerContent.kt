@@ -69,7 +69,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class SidebarPermissionStatus(
-        val badgeTextResId: Int
+        val badgeText: String
 )
 
 private suspend fun resolveSidebarPermissionStatus(
@@ -80,25 +80,22 @@ private suspend fun resolveSidebarPermissionStatus(
                 null,
                 AndroidPermissionLevel.STANDARD ->
                         SidebarPermissionStatus(
-                                badgeTextResId = R.string.sidebar_status_normal
+                                badgeText = "Права OK"
                         )
                 AndroidPermissionLevel.DEBUGGER ->
                         when {
-                                !ShizukuAuthorizer.isShizukuInstalled(context) ->
+                                !ShizukuAuthorizer.isShizukuInstalled(context) ||
+                                        !ShizukuAuthorizer.isShizukuServiceRunning() ->
                                         SidebarPermissionStatus(
-                                                badgeTextResId = R.string.status_not_installed
-                                        )
-                                !ShizukuAuthorizer.isShizukuServiceRunning() ->
-                                        SidebarPermissionStatus(
-                                                badgeTextResId = R.string.status_not_running
+                                                badgeText = "Нужны права"
                                         )
                                 ShizukuAuthorizer.hasShizukuPermission() ->
                                         SidebarPermissionStatus(
-                                                badgeTextResId = R.string.sidebar_status_normal
+                                                badgeText = "Права OK"
                                         )
                                 else ->
                                         SidebarPermissionStatus(
-                                                badgeTextResId = R.string.unauthorized
+                                                badgeText = "Нужны права"
                                         )
                         }
                 AndroidPermissionLevel.ACCESSIBILITY,
@@ -108,11 +105,11 @@ private suspend fun resolveSidebarPermissionStatus(
                                 ActionListenerFactory.getListener(context, preferredPermissionLevel)
                                         .hasPermission()
                         SidebarPermissionStatus(
-                                badgeTextResId =
+                                badgeText =
                                         if (permissionStatus.granted) {
-                                                R.string.sidebar_status_normal
+                                                "Права OK"
                                         } else {
-                                                R.string.unauthorized
+                                                "Нужны права"
                                         }
                         )
                 }
@@ -182,7 +179,7 @@ fun DrawerContent(
                 produceState(
                         initialValue =
                                 SidebarPermissionStatus(
-                                        badgeTextResId = R.string.sidebar_status_normal
+                                        badgeText = "Права OK"
                                 ),
                         selectedRouteId,
                         preferredPermissionLevel
@@ -492,7 +489,7 @@ private fun NewSidebarTopContent(
                         modifier = Modifier.weight(1f),
                         icon = NavItem.ShizukuCommands.icon,
                         label = stringResource(id = R.string.sidebar_permission_short),
-                        badgeText = stringResource(id = permissionStatus.badgeTextResId),
+                        badgeText = permissionStatus.badgeText,
                         selected = selectedItem == NavItem.ShizukuCommands,
                         appearance = appearance,
                         onClick = { onNavItemClick(NavItem.ShizukuCommands) }

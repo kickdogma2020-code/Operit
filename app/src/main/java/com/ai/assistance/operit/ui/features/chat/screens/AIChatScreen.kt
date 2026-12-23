@@ -943,7 +943,11 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                                     actualViewModel.updateUserMessage(TextFieldValue(""))
                                     AvaAutopilotEngine.launchGoal(context, goalText)
                                 } else {
-                                    actualViewModel.sendUserMessage(promptType)
+                                    actualViewModel.sendFastChatMessage(
+                                        text = goalText,
+                                        promptFunctionType = promptType,
+                                        isAutopilotMode = false
+                                    )
                                 }
                             }
                         }
@@ -963,7 +967,37 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                             typography = typography
                         )
                     },
-                    onSwitchToFullChat = { avaJarvisMode = false }
+                    onSwitchToFullChat = { avaJarvisMode = false },
+                    onSendTextMessage = { text, promptType ->
+                        val goalText = text.trim()
+                        if (goalText.isNotEmpty()) {
+                            coroutineScope.launch {
+                                val matchedMacro = AvaMacroRunner.findMatchingMacro(context, goalText)
+                                if (matchedMacro != null) {
+                                    actualViewModel.updateUserMessage(TextFieldValue(""))
+                                    AvaMacroRunner.launchMacro(context, matchedMacro)
+                                } else if (isAutopilotMode) {
+                                    actualViewModel.updateUserMessage(TextFieldValue(""))
+                                    AvaAutopilotEngine.launchGoal(context, goalText)
+                                } else {
+                                    actualViewModel.sendFastChatMessage(
+                                        text = goalText,
+                                        promptFunctionType = promptType,
+                                        isAutopilotMode = false
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    onSpeakText = { spokenText ->
+                        actualViewModel.speakMessage(spokenText, interrupt = true)
+                    },
+                    onEnqueueSpeech = { spokenText, interrupt ->
+                        actualViewModel.enqueueStreamedSpeech(spokenText, interrupt = interrupt)
+                    },
+                    onStopSpeaking = {
+                        actualViewModel.stopSpeaking()
+                    }
                 )
             } else {
                 Box(
@@ -979,6 +1013,17 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                                 .matchParentSize()
                                 .graphicsLayer { translationY = -chatViewportTranslationYPx }
                     ) {
+                        val displayChatHistory = remember(chatHistory) {
+                            chatHistory.map { msg ->
+                                if (msg.sender == "ai" &&
+                                    (msg.roleName.isBlank() || msg.roleName.contains("Operit", ignoreCase = true))
+                                ) {
+                                    msg.copy(roleName = "AVA")
+                                } else {
+                                    msg
+                                }
+                            }
+                        }
                         ChatScreenContent(
                                 modifier = Modifier.fillMaxSize(),
                                 paddingValues =
@@ -987,7 +1032,7 @@ val actualViewModel: ChatViewModel = viewModel ?: viewModel { ChatViewModel(cont
                                 actualViewModel = actualViewModel,
                                 enableMessageDialogs = !isFloatingMode,
                                 showChatHistorySelector = showChatHistorySelector,
-                                chatHistory = chatHistory,
+                                chatHistory = displayChatHistory,
                                 isLoading = isLoading,
                                 userMessageColor = userMessageColor,
                                 aiMessageColor = aiMessageColor,

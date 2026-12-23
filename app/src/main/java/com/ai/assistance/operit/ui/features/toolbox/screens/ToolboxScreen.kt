@@ -43,6 +43,14 @@ import com.ai.assistance.operit.ui.main.LocalAppNavigationModel
 import com.ai.assistance.operit.ui.main.navigation.NavigationEntrySpec
 import com.ai.assistance.operit.ui.main.navigation.NavigationSurface
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.ui.unit.sp
+
 data class Tool(
         val id: String,
         val name: String,
@@ -50,6 +58,36 @@ data class Tool(
         val description: String? = null,
         val onClick: () -> Unit
 )
+
+private fun isPrimaryAvaTool(entry: NavigationEntrySpec): Boolean {
+        val id = entry.entryId.lowercase()
+        val title = entry.title.lowercase()
+        return id.contains("tts") ||
+                id.contains("text_to_speech") ||
+                id.contains("speech_synthesis") ||
+                title.contains("синтез речи") ||
+                id.contains("stt") ||
+                id.contains("speech_to_text") ||
+                id.contains("speech_recognition") ||
+                title.contains("распознавание речи") ||
+                id.contains("app_permissions") ||
+                id.contains("permission_manager") ||
+                title.contains("разрешения приложений") ||
+                id.contains("default_assistant") ||
+                title.contains("ассистента по умолчанию")
+}
+
+private fun primaryToolOrder(tool: Tool): Int {
+        val id = tool.id.lowercase()
+        val title = tool.name.lowercase()
+        return when {
+                id.contains("tts") || id.contains("speech_synthesis") || title.contains("синтез речи") -> 0
+                id.contains("stt") || id.contains("speech_recognition") || title.contains("распознавание речи") -> 1
+                id.contains("permission") || title.contains("разрешения приложений") -> 2
+                id.contains("default_assistant") || title.contains("ассистента по умолчанию") -> 3
+                else -> 4
+        }
+}
 
 /** 工具箱屏幕，展示可用的各种工具 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,20 +113,34 @@ fun ToolboxScreen(
                                                 !entry.title.equals("Получить ключ API", ignoreCase = true)
                                 }
                 }
-        val tools =
+        val (primaryTools, developerTools) =
                 remember(toolboxEntries) {
-                        toolboxEntries.map { entry ->
-                                Tool(
-                                        id = entry.entryId,
-                                        name = entry.title,
-                                        icon = entry.icon,
-                                        description = entry.description,
-                                        onClick = {
-                                                onNavigationEntrySelected(entry)
+                        val (primaryEntries, devEntries) = toolboxEntries.partition(::isPrimaryAvaTool)
+                        val mappedPrimary =
+                                primaryEntries
+                                        .map { entry ->
+                                                Tool(
+                                                        id = entry.entryId,
+                                                        name = entry.title,
+                                                        icon = entry.icon,
+                                                        description = entry.description,
+                                                        onClick = { onNavigationEntrySelected(entry) }
+                                                )
                                         }
-                                )
-                        }
+                                        .sortedBy(::primaryToolOrder)
+                        val mappedDev =
+                                devEntries.map { entry ->
+                                        Tool(
+                                                id = entry.entryId,
+                                                name = entry.title,
+                                                icon = entry.icon,
+                                                description = entry.description,
+                                                onClick = { onNavigationEntrySelected(entry) }
+                                        )
+                                }
+                        mappedPrimary to mappedDev
                 }
+        var developerSectionExpanded by remember { mutableStateOf(false) }
 
         Box(modifier = Modifier.fillMaxSize().background(Color(0xFF070C18))) {
                 LazyVerticalGrid(
@@ -99,10 +151,77 @@ fun ToolboxScreen(
                         modifier = Modifier.fillMaxSize()
                 ) {
                         items(
-                                items = tools,
+                                items = primaryTools,
                                 key = { tool -> tool.id }
                         ) { tool ->
                                 ToolCard(tool = tool)
+                        }
+
+                        if (developerTools.isNotEmpty()) {
+                                item(
+                                        key = "developer_section_header",
+                                        span = { GridItemSpan(maxLineSpan) }
+                                ) {
+                                        Surface(
+                                                modifier =
+                                                        Modifier.fillMaxWidth()
+                                                                .padding(top = if (primaryTools.isNotEmpty()) 12.dp else 0.dp)
+                                                                .clickable { developerSectionExpanded = !developerSectionExpanded },
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = Color(0xFF0B1222),
+                                                border = BorderStroke(1.dp, Color(0xFF263653))
+                                        ) {
+                                                Row(
+                                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                        Box(
+                                                                contentAlignment = Alignment.Center,
+                                                                modifier =
+                                                                        Modifier.size(32.dp)
+                                                                                .clip(CircleShape)
+                                                                                .background(Color(0xFF16243B))
+                                                        ) {
+                                                                Icon(
+                                                                        imageVector = Icons.Default.Build,
+                                                                        contentDescription = null,
+                                                                        tint = Color(0xFFF6C270),
+                                                                        modifier = Modifier.size(16.dp)
+                                                                )
+                                                        }
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                                Text(
+                                                                        text = "Для разработчика",
+                                                                        style = MaterialTheme.typography.titleSmall,
+                                                                        color = Color(0xFFF5F7FA),
+                                                                        fontWeight = FontWeight.SemiBold
+                                                                )
+                                                                Text(
+                                                                        text = "Технические инструменты (${developerTools.size})",
+                                                                        fontSize = 11.sp,
+                                                                        color = Color(0xFFB6C2D9)
+                                                                )
+                                                        }
+                                                        Icon(
+                                                                imageVector =
+                                                                        if (developerSectionExpanded) Icons.Default.ExpandLess
+                                                                        else Icons.Default.ExpandMore,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFF4EE2EC)
+                                                        )
+                                                }
+                                        }
+                                }
+
+                                if (developerSectionExpanded) {
+                                        items(
+                                                items = developerTools,
+                                                key = { tool -> tool.id }
+                                        ) { tool ->
+                                                ToolCard(tool = tool)
+                                        }
+                                }
                         }
                 }
         }

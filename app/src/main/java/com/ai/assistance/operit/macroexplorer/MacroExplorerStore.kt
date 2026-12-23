@@ -19,9 +19,18 @@ object MacroExplorerStore {
     private const val APPS_FILE = "apps.json"
     private const val MACROS_FILE = "macros.json"
     private const val GRAPH_FILE = "graph.json"
+    private const val ALIASES_FILE = "aliases.json"
+
+    private val DEFAULT_APP_ALIASES: Map<String, List<String>> = mapOf(
+        "org.telegram.messenger" to listOf("телега", "тг"),
+        "ru.dublgis.dgismobile" to listOf("карты", "2гис")
+    )
 
     private val _apps = MutableStateFlow<List<ScannedAppRecord>>(emptyList())
     val apps: StateFlow<List<ScannedAppRecord>> = _apps.asStateFlow()
+
+    private val _appAliases = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val appAliases: StateFlow<Map<String, List<String>>> = _appAliases.asStateFlow()
 
     private val _macros = MutableStateFlow<List<SavedMacroRecord>>(emptyList())
     val macros: StateFlow<List<SavedMacroRecord>> = _macros.asStateFlow()
@@ -44,6 +53,13 @@ object MacroExplorerStore {
         val dir = storeDir(context)
         _apps.value = readApps(File(dir, APPS_FILE))
         _macros.value = readMacros(File(dir, MACROS_FILE))
+        val aliasesFile = File(dir, ALIASES_FILE)
+        _appAliases.value = if (aliasesFile.exists()) {
+            readAliases(aliasesFile)
+        } else {
+            writeAliases(aliasesFile, DEFAULT_APP_ALIASES)
+            DEFAULT_APP_ALIASES
+        }
         val (n, e) = readGraph(File(dir, GRAPH_FILE))
         _nodes.value = n
         _edges.value = e
@@ -70,6 +86,39 @@ object MacroExplorerStore {
             _apps.value = updated
             writeApps(File(storeDir(context), APPS_FILE), updated)
         }
+
+    fun getAliasesFor(packageName: String): List<String> =
+        _appAliases.value[packageName].orEmpty()
+
+    fun findPackageByExactAlias(query: String): String? {
+        val needle = query.trim().lowercase().replace(Regex("\\s+"), " ")
+        if (needle.isEmpty()) return null
+        return _appAliases.value.entries.firstOrNull { (_, words) ->
+            words.any { it.trim().lowercase().replace(Regex("\\s+"), " ") == needle }
+        }?.key
+    }
+
+    suspend fun setAliasesFor(context: Context, packageName: String, aliases: List<String>) =
+        withContext(Dispatchers.IO) {
+            ensureLoaded(context)
+            val cleaned = aliases
+                .map { it.trim().lowercase().replace(Regex("\\s+"), " ") }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            val updated = _appAliases.value.toMutableMap()
+            if (cleaned.isEmpty()) {
+                updated.remove(packageName)
+            } else {
+                updated[packageName] = cleaned
+            }
+            _appAliases.value = updated
+            writeAliases(File(storeDir(context), ALIASES_FILE), updated)
+        }
+
+    suspend fun setAliasesFromCsv(context: Context, packageName: String, rawInput: String) {
+        val parsed = rawInput.split(',', ';', '\n')
+        setAliasesFor(context, packageName, parsed)
+    }
 
     suspend fun saveMacro(context: Context, record: SavedMacroRecord): SavedMacroRecord =
         withContext(Dispatchers.IO) {
@@ -327,5 +376,44 @@ object MacroExplorerStore {
         runCatching {
             file.writeText(JSONObject().put("nodes", nArr).put("edges", eArr).toString())
         }
+    }
+
+    private fun readAliases(file: File): Map<String, List<String>> = runCatching {
+        if (!file.exists()) return emptyMap()
+        val obj = JSONObject(file.readText())
+        val map = LinkedHashMap<String, List<String>>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val pkg = keys.next().trim()
+            if (pkg.isEmpty()) continue
+            val arr = obj.optJSONArray(pkg)
+            if (arr != null) {
+                val words = buildList {
+                    for (i in 0 until arr.length()) {
+                        val word = arr.optString(i).trim().lowercase().replace(Regex("\\s+"), " ")
+                        if (word.isNotEmpty()) add(word)
+                    }
+                }.distinct()
+                if (words.isNotEmpty()) map[pkg] = words
+            } else {
+                val singlePkg = obj.optString(pkg).trim()
+                if (singlePkg.isNotEmpty()) {
+                    val existing = map[singlePkg].orEmpty()
+                    map[singlePkg] = (existing + pkg.lowercase()).distinct()
+                }
+            }
+        }
+        map
+    }.getOrDefault(emptyMap())
+
+    private fun writeAliases(file: File, aliases: Map<String, List<String>>) {
+        val obj = JSONObject()
+        for ((pkg, words) in aliases) {
+            if (pkg.isBlank() || words.isEmpty()) continue
+            val arr = JSONArray()
+            words.forEach { arr.put(it) }
+            obj.put(pkg, arr)
+        }
+        runCatching { file.writeText(obj.toString()) }
     }
 }

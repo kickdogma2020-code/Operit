@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -65,6 +66,8 @@ import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
+import com.ai.assistance.operit.data.repository.UIHierarchyManager
+import com.ai.assistance.operit.services.AvaAccessibilityService
 import com.ai.assistance.operit.services.ServiceLifecycleOwner
 import kotlin.math.roundToInt
 
@@ -197,10 +200,21 @@ private fun AvaAutopilotHudPill(
         label = "hudPulseScale"
     )
 
+    val hudContext = LocalContext.current
+    val isStaleAccessibilityError =
+        isFalseAccessibilityErrorInHud(state.statusText, hudContext) ||
+            isFalseAccessibilityErrorInHud(state.lastError.orEmpty(), hudContext)
+    val displayStatusText =
+        if (isFalseAccessibilityErrorInHud(state.statusText, hudContext)) {
+            "Готова"
+        } else {
+            state.statusText.ifBlank { "Готова" }
+        }
+
     val dotColor =
         when {
             state.isRunning -> Color(0xFF00E5FF)
-            state.lastError != null -> Color(0xFFF59E0B)
+            state.lastError != null && !isStaleAccessibilityError -> Color(0xFFF59E0B)
             else -> Color(0xFF10B981)
         }
 
@@ -242,7 +256,7 @@ private fun AvaAutopilotHudPill(
                     maxLines = 1
                 )
                 Text(
-                    text = state.statusText.ifBlank { "Готова" },
+                    text = displayStatusText,
                     color = Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -277,7 +291,6 @@ private fun AvaAutopilotHudPill(
                     }
                 }
             } else {
-                val hudContext = LocalContext.current
                 val hudScope = rememberCoroutineScope()
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -328,4 +341,35 @@ private fun AvaAutopilotHudPill(
             }
         }
     }
+}
+
+private fun isFalseAccessibilityErrorInHud(text: String, context: Context): Boolean {
+    if (text.isBlank()) return false
+    val lower = text.lowercase()
+    val mentionsAccessibility =
+        lower.contains("специальных возможностей") ||
+            lower.contains("accessibility")
+    if (!mentionsAccessibility) return false
+    val looksLikeError =
+        lower.contains("ошиб") ||
+            lower.contains("не включ") ||
+            lower.contains("не подключ") ||
+            lower.contains("выключ") ||
+            lower.contains("отключ")
+    if (!looksLikeError) return false
+    if (runCatching { AvaAccessibilityService.isEnabled() }.getOrDefault(false)) return true
+    if (runCatching { UIHierarchyManager.isAccessibilityServiceEnabled(context) }.getOrDefault(false)) return true
+    return runCatching {
+        val enabled = Settings.Secure.getInt(
+            context.contentResolver,
+            Settings.Secure.ACCESSIBILITY_ENABLED,
+            0
+        ) == 1
+        if (!enabled) return@runCatching false
+        val services = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ).orEmpty()
+        services.contains(context.packageName, ignoreCase = true)
+    }.getOrDefault(false)
 }

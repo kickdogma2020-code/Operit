@@ -218,6 +218,8 @@ class ChatViewModel(private val context: Context) : ViewModel() {
     private var savedToolsStateBeforeFastChat: Boolean? = null
     private var savedMemoryAutoUpdateBeforeFastChat: Boolean? = null
     private var savedThinkingStateBeforeFastChat: Boolean? = null
+    @Volatile
+    private var lastStreamedSpeechTimestampMs: Long = 0L
 
     val featureToggles: StateFlow<Map<String, Boolean>> by lazy { apiConfigDelegate.featureToggles }
     val keepScreenOn: StateFlow<Boolean> by lazy { apiConfigDelegate.keepScreenOn }
@@ -510,7 +512,16 @@ class ChatViewModel(private val context: Context) : ViewModel() {
                     override fun getReplyToMessage(): ChatMessage? = replyToMessage.value
                 }
         )
-        mainChatCore.setSpeakMessageHandler(::speakMessage)
+        mainChatCore.setSpeakMessageHandler { content ->
+            val streamedRecently =
+                lastStreamedSpeechTimestampMs > 0L &&
+                    (System.currentTimeMillis() - lastStreamedSpeechTimestampMs) < 15_000L
+            if (streamedRecently) {
+                logSpeechState("speakMessage.skipDuplicateStreamed", "len=${content.length}")
+            } else {
+                speakMessage(content)
+            }
+        }
         mainChatCore.setOnEnhancedAiServiceReady { service ->
             enhancedAiService = service
             setupInputProcessingStateListener(service)
@@ -726,12 +737,14 @@ class ChatViewModel(private val context: Context) : ViewModel() {
         }
 
         if (!isAutopilotMode && compactContextEnabled) {
-            if (savedToolsStateBeforeFastChat == null) {
-                savedToolsStateBeforeFastChat = apiConfigDelegate.enableTools.value
-            }
-            if (apiConfigDelegate.enableTools.value) {
+            // НЕ отключаем сетевые запросы и инструменты при включённом «Быстром ответе»:
+            // восстанавливаем предыдущее состояние enableTools, если оно было выключено старой логикой.
+            val restoreTools = savedToolsStateBeforeFastChat
+            if (restoreTools != null && apiConfigDelegate.enableTools.value != restoreTools) {
                 apiConfigDelegate.toggleTools()
             }
+            savedToolsStateBeforeFastChat = null
+
             if (savedMemoryAutoUpdateBeforeFastChat == null) {
                 savedMemoryAutoUpdateBeforeFastChat = apiConfigDelegate.enableMemoryAutoUpdate.value
             }
@@ -1604,8 +1617,11 @@ class ChatViewModel(private val context: Context) : ViewModel() {
         promptFunctionType: PromptFunctionType = PromptFunctionType.CHAT,
         isAutopilotMode: Boolean = false
     ) {
+        lastStreamedSpeechTimestampMs = 0L
         setAutopilotModeActive(isAutopilotMode)
         hideMentionSuggestionPanel()
+        // Системный промпт быстрого режима теперь добавляется в настоящую SYSTEM-роль в EnhancedAIService,
+        // поэтому текст сообщения пользователя остаётся чистым в истории чата.
         messageCoordinationDelegate.sendUserMessage(
             promptFunctionType = promptFunctionType,
             preferActiveRoleCard = true,
@@ -3126,6 +3142,37 @@ class ChatViewModel(private val context: Context) : ViewModel() {
         speakMessage(message, interrupt = true)
     }
 
+    fun enqueueStreamedSpeech(sentence: String, interrupt: Boolean) {
+        val clean = sanitizeTextForAvaTts(sentence)
+        if (clean.isBlank()) return
+        lastStreamedSpeechTimestampMs = System.currentTimeMillis()
+        speakMessage(clean, interrupt = interrupt)
+    }
+
+    private fun sanitizeTextForAvaTts(raw: String): String {
+        if (raw.isBlank()) return ""
+        return raw
+            .replace(Regex("<think>[\\s\\S]*?</think>"), " ")
+            .replace(Regex("<think>[\\s\\S]*$"), " ")
+            .replace(Regex("<[^>]+>"), " ")
+            // Markdown-ссылки [текст](url) -> текст
+            .replace(Regex("\\[([^\\]]+)]\\((?:https?://|www\\.)[^\\s)]+\\)"), "$1")
+            // Голые URL-ссылки и домены
+            .replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("\\bwww\\.\\S+", RegexOption.IGNORE_CASE), " ")
+            // Нормализация произношения Gismeteo -> Гисметео
+            .replace(Regex("(?i)gismeteo(?:\\.ru|\\.com)?"), "Гисметео")
+            // Убираем markdown-звёздочки, подчёркивания, тильды, бэктики и заголовки #
+            .replace(Regex("(?m)^\\s*#{1,6}\\s+"), "")
+            .replace(Regex("[*_`~]+"), "")
+            // Переносы строк внутри фраз -> обычный пробел, чтобы TTS не ставил паузу/точку посреди слова
+            .replace(Regex("[\\r\\n]+"), " ")
+            // Убираем двойные пробелы и лишние пробелы перед знаками препинания
+            .replace(Regex("[ \\t\\u00A0]{2,}"), " ")
+            .replace(Regex("\\s+([,.!?;:])"), "$1")
+            .trim()
+    }
+
     fun speakMessage(message: String, interrupt: Boolean) {
         val generationToRun: Int
         val jobToStart: Job?
@@ -3184,8 +3231,9 @@ class ChatViewModel(private val context: Context) : ViewModel() {
                                 return@launch
                             }
 
+                            val preCleanedText = sanitizeTextForAvaTts(queuedMessage)
                             val cleanerRegexs = speechServiceProfiles.getCurrentTtsProfile().cleanerRegexs
-                            val cleanedText = TtsCleaner.clean(queuedMessage, cleanerRegexs)
+                            val cleanedText = TtsCleaner.clean(preCleanedText, cleanerRegexs)
                             val cleanMessage = WaifuMessageProcessor.cleanContentForWaifu(cleanedText)
                             AppLogger.d(
                                 TAG,
@@ -3200,39 +3248,65 @@ class ChatViewModel(private val context: Context) : ViewModel() {
 
                             val segments = TtsSegmenter.split(cleanMessage)
                             AppLogger.d(TAG, "speech[segments] count=${segments.size} lengths=${segments.joinToString(prefix = "[", postfix = "]") { it.length.toString() }}")
+                            val audioManager = if (AvaFastChatPrefs.isInQuietHoursNow(context)) {
+                                context.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+                            } else {
+                                null
+                            }
+                            val savedQuietVolume = audioManager?.let { am ->
+                                runCatching {
+                                    val maxVol = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                                    val curVol = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+                                    val targetVol = (maxVol * 0.3f).toInt().coerceAtLeast(1)
+                                    if (curVol > targetVol) {
+                                        am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        curVol
+                                    } else {
+                                        null
+                                    }
+                                }.getOrNull()
+                            }
                             var isFirstSegment = true
-                            for ((index, segment) in segments.withIndex()) {
-                                if (synchronized(speechQueueLock) { speechQueueGeneration != generationToRun }) {
-                                    return@launch
-                                }
-                                if (_isSpeechPaused.value) {
-                                    logSpeechState("waitResume", "segmentIndex=$index")
-                                    isSpeechPaused.filter { !it }.first()
-                                    logSpeechState("resumeObserved", "segmentIndex=$index")
-                                }
-                                if (synchronized(speechQueueLock) { speechQueueGeneration != generationToRun }) {
-                                    return@launch
-                                }
+                            try {
+                                for ((index, segment) in segments.withIndex()) {
+                                    if (synchronized(speechQueueLock) { speechQueueGeneration != generationToRun }) {
+                                        return@launch
+                                    }
+                                    if (_isSpeechPaused.value) {
+                                        logSpeechState("waitResume", "segmentIndex=$index")
+                                        isSpeechPaused.filter { !it }.first()
+                                        logSpeechState("resumeObserved", "segmentIndex=$index")
+                                    }
+                                    if (synchronized(speechQueueLock) { speechQueueGeneration != generationToRun }) {
+                                        return@launch
+                                    }
 
-                                val segmentInterrupt = if (isFirstSegment) itemInterrupt else false
-                                AppLogger.d(
-                                    TAG,
-                                    "speech[segmentSpeak] index=$index/${segments.lastIndex} interrupt=$segmentInterrupt len=${segment.length} preview=\"${speechPreview(segment)}\""
-                                )
-                                val success = currentVoiceService.speak(
-                                    text = segment,
-                                    interrupt = segmentInterrupt,
-                                    rate = null,
-                                    pitch = null
-                                )
-                                AppLogger.d(TAG, "speech[segmentResult] index=$index success=$success provider=${currentVoiceService.javaClass.simpleName}")
+                                    val segmentInterrupt = if (isFirstSegment) itemInterrupt else false
+                                    AppLogger.d(
+                                        TAG,
+                                        "speech[segmentSpeak] index=$index/${segments.lastIndex} interrupt=$segmentInterrupt len=${segment.length} preview=\"${speechPreview(segment)}\""
+                                    )
+                                    val success = currentVoiceService.speak(
+                                        text = segment,
+                                        interrupt = segmentInterrupt,
+                                        rate = null,
+                                        pitch = null
+                                    )
+                                    AppLogger.d(TAG, "speech[segmentResult] index=$index success=$success provider=${currentVoiceService.javaClass.simpleName}")
 
-                                if (!success) {
-                                    logSpeechState("segmentFailed", "index=$index")
-                                    uiStateDelegate.showToast(context.getString(R.string.chat_speak_failed))
-                                    break
+                                    if (!success) {
+                                        logSpeechState("segmentFailed", "index=$index")
+                                        uiStateDelegate.showToast(context.getString(R.string.chat_speak_failed))
+                                        break
+                                    }
+                                    isFirstSegment = false
                                 }
-                                isFirstSegment = false
+                            } finally {
+                                if (savedQuietVolume != null && audioManager != null) {
+                                    runCatching {
+                                        audioManager.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, savedQuietVolume, 0)
+                                    }
+                                }
                             }
                         }
                     } catch (e: CancellationException) {
@@ -3276,6 +3350,7 @@ class ChatViewModel(private val context: Context) : ViewModel() {
 
     /** 停止朗读 */
     fun stopSpeaking() {
+        lastStreamedSpeechTimestampMs = 0L
         viewModelScope.launch {
             try {
                 logSpeechState("stopSpeaking.request")
